@@ -38,6 +38,15 @@ function createApp(opts = {}) {
     app.use('/auth', sso.router(express));
     app.use(sso.optionalAuth());
     app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'openvibe-computer', version: require('../package.json').version }));
+    // Readiness in openvibe-shared/ready's shape (12-05: Network's status page had no readiness to check, "unknown"):
+    // its configuration, and (optional) Run and the machines service it calls.
+    const reach = async (url) => { if (!url) return require('openvibe-shared/ready').skip('not configured'); const r = await fetch(String(url).replace(/\/+$/, '') + '/api/health', { signal: AbortSignal.timeout(3000) }); return r.ok || `answered ${r.status}`; };
+    const ready = require('openvibe-shared/ready').createReadiness({ service: 'computer', release: release.release, checks: [
+        { name: 'config', required: true, check: () => !!config.baseUrl || 'no base URL' },
+        { name: 'run', required: false, cacheMs: 30000, check: () => reach(config.runUrl) },
+        { name: 'machines', required: false, cacheMs: 30000, check: () => reach(config.machinesUrl) },
+    ] });
+    app.get('/api/ready', ready.handler);
     app.get('/robots.txt', (_req, res) => res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: https://openvibe.computer/sitemap.xml\n'));
     app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://openvibe.computer/</loc></url><url><loc>https://openvibe.computer/templates</loc></url><url><loc>https://openvibe.computer/pricing</loc></url><url><loc>https://openvibe.computer/docs</loc></url><url><loc>https://openvibe.computer/updates</loc></url></urlset>'));
     { const legal = require('openvibe-shared/legal'); app.get(legal.PATHS, legal.handler({ id: 'computer', service: 'computer', host: 'openvibe.computer', name: 'OpenVibe.Computer', profile: 'hosting' })); }
