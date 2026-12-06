@@ -40,7 +40,7 @@ function createApp(opts = {}) {
     app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'openvibe-computer', version: require('../package.json').version }));
     // Readiness in openvibe-shared/ready's shape (12-05: Network's status page had no readiness to check, "unknown"):
     // its configuration, and (optional) Run and the machines service it calls.
-    const reach = async (url) => { if (!url) return require('openvibe-shared/ready').skip('not configured'); const r = await fetch(String(url).replace(/\/+$/, '') + '/api/health', { signal: AbortSignal.timeout(3000) }); return r.ok || `answered ${r.status}`; };
+    const reach = async (url) => { if (!url) return require('openvibe-shared/ready').skip('not configured'); const r = await fetch(new URL('/api/health', String(url)).href, { signal: AbortSignal.timeout(3000) }); return r.ok || `answered ${r.status}`; };
     const ready = require('openvibe-shared/ready').createReadiness({ service: 'computer', release: release.release, checks: [
         { name: 'config', required: true, check: () => !!config.baseUrl || 'no base URL' },
         { name: 'run', required: false, cacheMs: 30000, check: () => reach(config.runUrl) },
