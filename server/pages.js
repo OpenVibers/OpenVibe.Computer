@@ -7,7 +7,9 @@ const { priceText, freeText, kinds, templates, priceLine } = require('./product'
 
 function createPages({ config, run, sso, machines = null }) {
     const r = express.Router();
-    const viewerOf = (req) => req.user || req.viewer || { kind: 'anonymous' };
+    // openvibe-sdk/sso gives the person's claims and no `kind`: asking for kind 'user' made every signed-in person a guest here, so nobody could start a
+    // computer, and Sign in led back to the same page (found 2026-12-07; the tests' stand-in had set the kind itself).
+    const viewerOf = (req) => (req.user ? { ...req.user, kind: 'user' } : { kind: 'anonymous' });
     const tokenOf = (req) => sso.extractToken(req);
     const card = (k) => `<article class="kind-card kind-card--ready"><span class="eyebrow">${esc(k.badge)}</span><h3>${esc(k.name)}</h3><p>${esc(k.for)}</p><p class="runs">Runs on ${esc(k.runs)}</p><form method="post" action="/start"><input type="hidden" name="kind" value="${esc(k.id)}"><label for="template-${esc(k.id)}">Start from template</label><select id="template-${esc(k.id)}" name="template"><option value="browser">Browser</option><option value="throwaway">Throwaway</option><option value="kept-browser" disabled>Kept browser · not available on this machine</option></select><button class="button-primary" type="submit">Start a ${esc(k.name.toLowerCase())}</button></form></article>`;
     const soon = (k) => `<li class="kind-soon"><b>${esc(k.name)}</b><span>${esc(k.for)}</span><small>${esc(k.runs.replace(/\.$/, ''))}</small></li>`;
