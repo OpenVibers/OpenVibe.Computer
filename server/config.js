@@ -16,6 +16,10 @@ function load(env = process.env) {
         browserFreeMinutes: numberOrNull(env.COMPUTER_BROWSER_FREE_MINUTES),
         desktopFreeMinutes: numberOrNull(env.COMPUTER_DESKTOP_FREE_MINUTES),
         pricePerMinute: numberOrNull(env.COMPUTER_PRICE_PER_MINUTE),
+        // The price of an hour comes from OpenVibe.Billing's public price list (computer.hour, 12-08).
+        billingUrl: trim(env.OV_BILLING_URL || 'https://billing.openvibe.network'),
+        // Run holds and settles the price only once OpenVibe credits are open; until then the page says nothing is charged.
+        charging: env.COMPUTER_CHARGING === 'on',
         secureCookies: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
     };
 }

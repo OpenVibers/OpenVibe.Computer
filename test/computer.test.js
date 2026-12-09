@@ -29,7 +29,7 @@ test('home renders signed out and signed in; sign-in and computer controls are v
     const home = await fetch(s.base, { headers: { cookie: 'ov_token=person-a' } }); const html = await home.text();
     assert.match(html, /<script type="application\/ld\+json">[^<]*"@type":"WebSite"/, 'the home carries the site entity for search engines');
     assert.match(html, /"name":"OpenVibe\.Computer"/);
-    assert.match(html, /Your computers/); assert.match(html, /Browser/); assert.match(html, /20 hours of cloud browser a month \(proposed\)/); assert.match(html, /Coming as Run adds them/); assert.doesNotMatch(html, /hero-art|account-line/);
+    assert.match(html, /Your computers/); assert.match(html, /Browser/); assert.match(html, /Free on your own Link machines, with no time limit\. On OpenVibe(&#39;|')s machines: priced by the hour/, 'no price known yet: no number made up'); assert.match(html, /Coming as Run adds them/); assert.doesNotMatch(html, /hero-art|account-line/);
     const detail = await fetch(`${s.base}/computers/ses_a`, { headers: { cookie: 'ov_token=person-a' } }); const page = await detail.text();
     assert.match(page, /person · usr_a/); assert.match(page, /Snapshots are not available on this machine/);
     assert.match(page, /Take over/); assert.equal(calls[0][1], 'person-a'); assert.deepEqual(calls[1], ['get', 'person-a', 'ses_a']);
@@ -105,4 +105,41 @@ test('every page sends Computer\'s own page list, and every row is a route', asy
         const nav = JSON.parse(init[1]);
         assert.deepEqual(nav.links.map(({ label, href }) => ({ label, href })), own, `${path} sends the same list as the home`);
     }
+});
+
+test('the price before Start comes from Billing, and you pick where it runs (12-08 walk)', async (t) => {
+    const { createPrices, hourWords } = require('../server/prices');
+    assert.equal(hourWords(100000000), '10¢'); assert.equal(hourWords(120000000), '12¢'); assert.equal(hourWords(1500000000), '$1.50');
+    let asked = 0;
+    const prices = createPrices({ billingUrl: 'https://billing.test', fetchImpl: async (url) => { asked++; assert.equal(url, 'https://billing.test/api/v1/prices');
+        return { ok: true, json: async () => ({ current: [{ item: 'ai.gpu', kind: 'margin_percent', value: '5' }, { item: 'computer.hour', kind: 'unit_price_nano', unit: 'hour', value: '100000000' }] }) }; } });
+    assert.equal(await prices.hourNano(), 100000000); await prices.hourNano(); assert.equal(asked, 1, 'read once in five minutes');
+    const down = createPrices({ billingUrl: 'https://billing.test', fetchImpl: async () => { throw new Error('down'); } });
+    assert.equal(await down.hourNano(), null, 'Billing away: no price made up');
+
+    const started = [];
+    const run = { list: async () => ({ sessions: [] }), create: async (_tok, body) => { started.push(body); return { id: 'ses_new' }; } };
+    const machines = { list: async () => ({ machines: [
+        { id: 'dev_1', name: 'Studio PC', online: true, roles: ['desks.host'] },
+        { id: 'dev_2', name: 'Laptop', online: false, roles: ['desks.host'] },
+        { id: 'dev_3', name: 'Printer box', online: true, roles: ['relay'] },
+    ] }) };
+    const s = await serve({ run, machines, prices }); t.after(s.close);
+    const html = await (await fetch(s.base, { headers: { cookie: 'ov_token=person-a' } })).text();
+    assert.match(html, /On OpenVibe&#39;s machines: 10¢ an hour, charged by the minute \(nothing is charged yet: paying opens with OpenVibe credits\)\.|On OpenVibe's machines: 10¢ an hour, charged by the minute \(nothing is charged yet: paying opens with OpenVibe credits\)\./, 'the price, and that nothing is charged yet');
+    assert.match(html, /<option value="openvibe">OpenVibe(&#39;|')s machines · 10¢ an hour<\/option>/);
+    assert.match(html, /<option value="dev_1">Studio PC · free<\/option>/, 'your desk host, free');
+    assert.match(html, /<option value="dev_2" disabled>Laptop · free · offline<\/option>/, 'offline: listed, not pickable');
+    assert.doesNotMatch(html, /<option value="dev_3"/, 'a machine that hosts no desks is not offered (it still shows under Your machines)');
+    const pricing = await (await fetch(`${s.base}/pricing`)).text();
+    assert.match(pricing, /10¢ an hour, charged by the minute/); assert.match(pricing, /billing\.openvibe\.network\/api\/v1\/prices/);
+
+    const start = (form) => fetch(`${s.base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'ov_token=person-a' }, body: new URLSearchParams(form) });
+    assert.equal((await start({ kind: 'browser', template: 'browser', where: 'dev_1' })).status, 303);
+    assert.equal(started[0].machine, 'dev_1', 'your machine goes to Run');
+    assert.equal((await start({ kind: 'browser', template: 'browser', where: 'openvibe' })).status, 303);
+    assert.equal(started[1].machine, undefined, "OpenVibe's machines: Run places it");
+    assert.equal((await start({ kind: 'browser', template: 'browser', where: 'dev_2' })).status, 409, 'offline: refused, nothing started');
+    assert.equal((await start({ kind: 'browser', template: 'browser', where: 'dev_9' })).status, 409, 'not yours: refused');
+    assert.equal(started.length, 2);
 });
