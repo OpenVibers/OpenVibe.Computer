@@ -16,7 +16,7 @@ const SUMMARY = 'A computer for you, your AI, or both. Start a browser desk on O
 const PUBLIC_PAGES = [
     { title: SITE_NAME, url: '/', text: SUMMARY },
     { title: 'Computer templates', url: '/templates', text: 'Choose the browser profile behavior before Run places the desk: a browser, a throwaway browser, or a kept browser where the machine supports it.' },
-    { title: 'Pricing', url: '/pricing', text: 'Your Link machines are free with no time limit. The browser and desktop allowances and the per-minute price after them come from service configuration; Run enforces the session budget.' },
+    { title: 'Pricing', url: '/pricing', text: 'Free with no time limit on your own Link machines. On OpenVibe\'s machines a computer is priced by the hour from OpenVibe\'s public price list (billing.openvibe.network/api/v1/prices), charged by the minute; you pick where it runs before you start.' },
     { title: 'Computer API docs', url: '/docs', text: 'Computer forwards each signed-in person\'s Network token to Run. GET and POST /api/v1/computers, GET /api/v1/computers/{id}, POST /api/v1/computers/{id}/stop, screenshot, act and handoff. Run owns budgets, placement and session state.' },
     { title: 'Updates', url: '/updates', text: 'The first front door uses Run browser sessions. Desktop, GPU and always-on sessions follow as placement and templates arrive in Run.' },
 ];
@@ -68,7 +68,8 @@ function createApp(opts = {}) {
     release.mount(app, { registry: metrics.registry });
     app.use('/shared', require('openvibe-shared/serve').handler());
     app.use(express.static(path.join(__dirname, '..', 'public'), { index: false, maxAge: '1h' }));
-    app.use(createPages({ config, run, sso, machines }));
+    const prices = opts.prices || require('./prices').createPrices({ billingUrl: config.billingUrl, fetchImpl: opts.fetchImpl });
+    app.use(createPages({ config, run, sso, machines, prices }));
     app.use((err, _req, res, _next) => { if (res.headersSent) return; res.status(err.status || 500).type('text/plain').send('Computer could not complete that request.'); });
     return { app, config, run, sso, metrics };
 }
