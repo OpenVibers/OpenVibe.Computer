@@ -35,3 +35,5 @@ button[disabled][title]{cursor:not-allowed;opacity:.6}
 .machine-list li>.status:not(.is-on){color:var(--muted)!important}
 .machine-list li>.lan{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem;color:var(--muted)}
 .machine-list li>.role{padding:2px 9px;border-radius:999px;background:var(--soft);color:var(--accent);font-size:.78rem;font-weight:600}
+/* The start card's fields fit the card at any width (Codex's UI note #50, 12-08: at 320 px the template and Where it runs selects grew to their longest option and pushed past the card, and the page scrolled sideways). */
+.kind-card form{display:grid;gap:8px;min-width:0}.kind-card label{display:block;font-size:.85rem;font-weight:600}.kind-card select,.kind-card input:not([type=hidden]){display:block;width:100%;max-width:100%;min-width:0;min-height:44px;box-sizing:border-box;text-overflow:ellipsis}
