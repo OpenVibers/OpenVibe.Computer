@@ -25,6 +25,9 @@ const templates = [
 /** The whole price in one sentence, before Start (12-08 walk: "per minute at a price shown before…" showed no price). */
 function priceLine(config, hourNano = null) {
     const charging = config && config.charging;
-    return `Free on your own Link machines, with no time limit. On OpenVibe's machines: ${cloudText(hourNano)}${hourNano != null && !charging ? ' (nothing is charged yet: paying opens with OpenVibe credits)' : ''}.`;
+    // Today's charge first, then the rate to come (UI note #175, 12-08: "10¢ an hour" read as charged beside "nothing is
+    // charged yet").
+    if (hourNano != null && !charging) return `Free on your own Link machines, with no time limit. On OpenVibe's machines: free today; ${cloudText(hourNano)} once paying opens with OpenVibe credits.`;
+    return `Free on your own Link machines, with no time limit. On OpenVibe's machines: ${cloudText(hourNano)}.`;
 }
 module.exports = { kinds, templates, freeText, priceText, priceLine, cloudText };
