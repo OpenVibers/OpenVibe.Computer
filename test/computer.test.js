@@ -126,8 +126,9 @@ test('the price before Start comes from Billing, and you pick where it runs (12-
     ] }) };
     const s = await serve({ run, machines, prices }); t.after(s.close);
     const html = await (await fetch(s.base, { headers: { cookie: 'ov_token=person-a' } })).text();
-    assert.match(html, /On OpenVibe&#39;s machines: 10¢ an hour, charged by the minute \(nothing is charged yet: paying opens with OpenVibe credits\)\.|On OpenVibe's machines: 10¢ an hour, charged by the minute \(nothing is charged yet: paying opens with OpenVibe credits\)\./, 'the price, and that nothing is charged yet');
-    assert.match(html, /<option value="openvibe">OpenVibe(&#39;|')s machines · 10¢ an hour<\/option>/);
+    // UI note #175 (12-08): today's charge first, then the rate to come, beside Start and in the picker.
+    assert.match(html, /On OpenVibe(&#39;|')s machines: free today; 10¢ an hour, charged by the minute once paying opens with OpenVibe credits\./, 'free today, the rate after');
+    assert.match(html, /<option value="openvibe">OpenVibe(&#39;|')s machines · free today, 10¢ an hour later<\/option>/);
     assert.match(html, /<option value="dev_1">Studio PC · free<\/option>/, 'your desk host, free');
     assert.match(html, /<option value="dev_2" disabled>Laptop · free · offline<\/option>/, 'offline: listed, not pickable');
     assert.doesNotMatch(html, /<option value="dev_3"/, 'a machine that hosts no desks is not offered (it still shows under Your machines)');
