@@ -132,7 +132,7 @@ test('the price before Start comes from Billing, and you pick where it runs (12-
     assert.match(html, /<option value="dev_2" disabled>Laptop · free · offline<\/option>/, 'offline: listed, not pickable');
     assert.doesNotMatch(html, /<option value="dev_3"/, 'a machine that hosts no desks is not offered (it still shows under Your machines)');
     const pricing = await (await fetch(`${s.base}/pricing`)).text();
-    assert.match(pricing, /10¢ an hour, charged by the minute/); assert.match(pricing, /billing\.openvibe\.network\/api\/v1\/prices/);
+    assert.match(pricing, /10¢ an hour, charged by the minute/); assert.match(pricing, /href="https:\/\/billing\.openvibe\.network\/prices"/); // the readable price list (Billing #412)
 
     const start = (form) => fetch(`${s.base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'ov_token=person-a' }, body: new URLSearchParams(form) });
     assert.equal((await start({ kind: 'browser', template: 'browser', where: 'dev_1' })).status, 303);

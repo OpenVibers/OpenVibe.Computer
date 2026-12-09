@@ -28,7 +28,7 @@ button[disabled][title]{cursor:not-allowed;opacity:.6}
 .hero{padding-bottom:20px}
 #start{padding-top:8px}
 /* Design rule 201: the intro is one line on a computer, at most two on a phone. */
-@media (max-width: 640px) { .page-intro { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }
+/* A page's intro grows when its title and line wrap on a phone; it was clamped to two lines (12-09, UI note #274: "Pricing…" and half a line, on Pricing and Templates). */
 /* Your machines (plan AD.15): the name, then online or offline, what it is, and its roles as chips. */
 .machine-list li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .machine-list li>strong{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
