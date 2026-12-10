@@ -144,3 +144,22 @@ test('the price before Start comes from Billing, and you pick where it runs (12-
     assert.equal((await start({ kind: 'browser', template: 'browser', where: 'dev_9' })).status, 409, 'not yours: refused');
     assert.equal(started.length, 2);
 });
+
+test('a missing page: a browser gets the not-found card in the Computer page, other clients a JSON 404 (UI note #325)', async (t) => {
+    const s = await serve({ run: { list: async () => ({ sessions: [] }) } }); t.after(s.close);
+    const page = await fetch(`${s.base}/this-page-does-not-exist`, { headers: { accept: 'text/html,application/xhtml+xml' } });
+    assert.equal(page.status, 404);
+    assert.match(page.headers.get('content-type') || '', /text\/html/);
+    const html = await page.text();
+    assert.match(html, /<meta name="viewport"/, 'a phone layout, not 980 px');
+    assert.match(html, /id="navbar-mount"/, 'the bar');
+    assert.match(html, /Page not found/);
+    assert.match(html, /href="\/templates"/, 'a way on');
+    assert.match(html, /<meta name="robots" content="noindex, follow"/, 'never indexed');
+    const api = await fetch(`${s.base}/this-page-does-not-exist`, { headers: { accept: 'application/json' } });
+    assert.equal(api.status, 404);
+    assert.deepEqual(await api.json(), { error: 'not_found' });
+    const v1 = await fetch(`${s.base}/api/v1/nothing-here`, { headers: { accept: 'text/html' } });
+    assert.equal(v1.status, 404);
+    assert.match(v1.headers.get('content-type') || '', /json/, 'an API path stays JSON');
+});
