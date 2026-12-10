@@ -7,6 +7,7 @@ const { createRunClient } = require('./run-client');
 const { createMachinesClient } = require('./machines-client');
 const { createApi } = require('./api');
 const { createPages } = require('./pages');
+const layout = require('./layout');
 const seo = require('openvibe-shared/seo');
 const configLib = require('./config');
 
@@ -70,6 +71,18 @@ function createApp(opts = {}) {
     app.use(express.static(path.join(__dirname, '..', 'public'), { index: false, maxAge: '1h' }));
     const prices = opts.prices || require('./prices').createPrices({ billingUrl: config.billingUrl, fetchImpl: opts.fetchImpl });
     app.use(createPages({ config, run, sso, machines, prices }));
+    // Anything else (12-10, UI note #325: a bare 404 with no bar, no footer and a 980 px layout on a phone): a browser
+    // gets the network's not-found card in the Computer page; the API and other clients a JSON 404. Never indexed.
+    app.use((req, res) => {
+        res.status(404);
+        if (!/\btext\/html\b/.test(req.get('accept') || '') || req.path.startsWith('/api/')) return res.json({ error: 'not_found' });
+        const body = require('openvibe-shared/kit').gone({
+            title: 'Page not found', text: 'There is nothing at this address. It may have moved, or the link has a typo.',
+            actions: [{ href: '/', label: 'Computer home' }, { href: '/templates', label: 'Templates' }, { href: '/pricing', label: 'Pricing' }],
+        });
+        const viewer = req.user ? { ...req.user, kind: 'user' } : { kind: 'anonymous' };
+        return layout.send(res, { title: 'Page not found', body, viewer, config, path: req.path, robots: 'noindex, follow' }, 404);
+    });
     app.use((err, _req, res, _next) => { if (res.headersSent) return; res.status(err.status || 500).type('text/plain').send('Computer could not complete that request.'); });
     return { app, config, run, sso, metrics };
 }
