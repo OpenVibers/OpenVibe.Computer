@@ -14,8 +14,8 @@ const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'compute
 // The card as the home page draws it for a signed-in person with two machines (long option words on purpose).
 const card = `<article class="kind-card kind-card--ready"><span class="eyebrow">QUICK TASKS</span><h3>Browser</h3><p>A private browser for a task.</p>
 <form method="post" action="/start"><input type="hidden" name="kind" value="browser">
-<label for="template-browser">Start from template</label><select id="template-browser" name="template"><option value="browser">Browser</option><option value="throwaway">Throwaway</option><option value="kept-browser" disabled>Kept browser · not available on this machine</option></select>
-<label for="where-browser">Where it runs</label><select id="where-browser" name="where"><option value="openvibe">OpenVibe's machines · 10¢ an hour</option><option value="dev_1">The studio workstation upstairs · free</option></select>
+<fieldset class="pick pick--chips"><legend>Start from template</legend><label class="pick-row"><input class="pick-in" type="radio" name="template" value="browser" checked><span class="pick-body"><b>Browser</b></span></label><label class="pick-row"><input class="pick-in" type="radio" name="template" value="throwaway"><span class="pick-body"><b>Throwaway</b></span></label><label class="pick-row is-off"><input class="pick-in" type="radio" name="template" value="kept-browser" disabled><span class="pick-body"><b>Kept browser</b><small>not available on this machine</small></span></label></fieldset>
+<fieldset class="pick"><legend>Where it runs</legend><label class="pick-row"><input class="pick-in" type="radio" name="where" value="openvibe" checked><span class="pick-body"><b>OpenVibe's machines</b><small>free today, 10¢ an hour later</small></span></label><label class="pick-row"><input class="pick-in" type="radio" name="where" value="dev_1"><span class="pick-body"><b>The studio workstation upstairs</b><small>free</small></span></label></fieldset>
 <button class="button-primary" type="submit">Start a browser</button></form></article>`;
 const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>t</title><link rel="stylesheet" href="/c.css"></head>
 <body><main class="computer-page"><section id="start"><div class="kind-grid">${card}</div></section></main></body></html>`;
@@ -34,8 +34,18 @@ const server = http.createServer((req, res) => {
         const m = await p.evaluate(`(() => {
             const c = document.querySelector('.kind-card').getBoundingClientRect();
             return { doc: document.documentElement.scrollWidth, card: [c.left, c.right],
-                fields: [...document.querySelectorAll('.kind-card select, .kind-card button')].map((e) => { const r = e.getBoundingClientRect(); return [e.name || e.tagName, r.left, r.right]; }) };
+                fields: [...document.querySelectorAll('.kind-card .pick-body, .kind-card button')].map((e) => { const r = e.getBoundingClientRect(); return [e.textContent.trim().slice(0, 40) || e.tagName, r.left, r.right]; }),
+                // Every word of every choice shows: nothing cut with an ellipsis (UI note #474, 12-11).
+                cut: [...document.querySelectorAll('.kind-card .pick-body b, .kind-card .pick-body small')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent),
+                rows: [...document.querySelectorAll('.kind-card .pick-body')].map((e) => e.getBoundingClientRect().height),
+                selects: document.querySelectorAll('.kind-card select').length };
         })()`);
+        assert.equal(m.selects, 0, 'no native select');
+        assert.deepEqual(m.cut, [], 'every choice shows whole');
+        assert.ok(m.rows.every((hgt) => hgt >= 44), `every choice is a 44 px target (${m.rows.map(Math.round)})`);
+        // A tap on a row picks it.
+        await p.evaluate(`document.querySelector('input[name=where][value=dev_1]').closest('label').click()`);
+        assert.equal(await p.evaluate(`document.querySelector('input[name=where]:checked').value`), 'dev_1', 'a tap on the row picks it');
         assert.ok(m.doc <= 320, `no sideways scroll at 320 px (page ${m.doc} px)`);
         for (const [name, left, right] of m.fields) assert.ok(left >= m.card[0] - 1 && right <= m.card[1] + 1, `${name} sits inside its card (${Math.round(left)}-${Math.round(right)} in ${Math.round(m.card[0])}-${Math.round(m.card[1])})`);
         console.log('start-card-chrome: at 320 px every field sits inside the start card and the page does not scroll sideways');
