@@ -128,10 +128,12 @@ test('the price before Start comes from Billing, and you pick where it runs (12-
     const html = await (await fetch(s.base, { headers: { cookie: 'ov_token=person-a' } })).text();
     // UI note #175 (12-08): today's charge first, then the rate to come, beside Start and in the picker.
     assert.match(html, /On OpenVibe(&#39;|')s machines: free today; 10¢ an hour, charged by the minute once paying opens with OpenVibe credits\./, 'free today, the rate after');
-    assert.match(html, /<option value="openvibe">OpenVibe(&#39;|')s machines · free today, 10¢ an hour later<\/option>/);
-    assert.match(html, /<option value="dev_1">Studio PC · free<\/option>/, 'your desk host, free');
-    assert.match(html, /<option value="dev_2" disabled>Laptop · free · offline<\/option>/, 'offline: listed, not pickable');
-    assert.doesNotMatch(html, /<option value="dev_3"/, 'a machine that hosts no desks is not offered (it still shows under Your machines)');
+    // Rows you tap, not a native select (UI note #474, 12-11): the place, then its price on its own line.
+    assert.match(html, /<input class="pick-in" type="radio" name="where" value="openvibe" checked><span class="pick-body"><b>OpenVibe(&#39;|')s machines<\/b><small>free today, 10¢ an hour later<\/small>/);
+    assert.match(html, /name="where" value="dev_1"><span class="pick-body"><b>Studio PC<\/b><small>free<\/small>/, 'your desk host, free');
+    assert.match(html, /<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="dev_2" disabled><span class="pick-body"><b>Laptop<\/b><small>free · offline<\/small>/, 'offline: listed, not pickable');
+    assert.doesNotMatch(html, /name="where" value="dev_3"/, 'a machine that hosts no desks is not offered (it still shows under Your machines)');
+    assert.doesNotMatch(html, /<select/, 'no native select on the start card');
     const pricing = await (await fetch(`${s.base}/pricing`)).text();
     assert.match(pricing, /10¢ an hour, charged by the minute/); assert.match(pricing, /href="https:\/\/billing\.openvibe\.network\/prices"/); // the readable price list (Billing #412)
 
