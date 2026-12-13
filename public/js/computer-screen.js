@@ -17,6 +17,45 @@
     var note = root.querySelector('[data-live-note]');
     var state = root.getAttribute('data-state');
     var loading = false, fails = 0, lastScroll = 0, placingSince = state === 'placing' ? Date.now() : 0;
+    // The page's header, seconds used and activity list (12-13: drawn once at load, they said "starting", 0 seconds and
+    // no commands for a whole session that ran and opened a page): kept current from the same answers.
+    var stateWord = document.querySelector('[data-live-state]');
+    var usedWord = document.querySelector('[data-live-used]');
+    var machineWord = document.querySelector('[data-live-machine]');
+    var timelineList = document.querySelector('[data-live-timeline]');
+    var timelineEmpty = document.querySelector('[data-live-timeline-empty]');
+    var lastCheck = 0;
+
+    function header(s) {
+        if (stateWord && s.state) stateWord.textContent = s.state;
+        if (usedWord && s.usage && s.usage.desk_seconds != null) usedWord.textContent = String(s.usage.desk_seconds);
+        if (machineWord && s.placement && s.placement.machine) machineWord.textContent = s.placement.machine;
+    }
+
+    function timeline() {
+        if (!timelineList) return;
+        fetch(api + '/timeline', { credentials: 'same-origin', headers: { accept: 'application/json' } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (t) {
+                var actions = t && Array.isArray(t.actions) ? t.actions : null;
+                if (!actions) return;
+                var items = actions.map(function (a) {
+                    var li = document.createElement('li');
+                    var what = document.createElement('strong');
+                    what.textContent = a.action || a.kind || '';
+                    var how = document.createElement('span');
+                    how.textContent = ((a.actor && a.actor.kind) || '') + ' · ' + (a.result || '') + (a.code ? ' · ' + a.code : '');
+                    var when = document.createElement('time');
+                    when.textContent = a.at || '';
+                    li.append(what, how, when);
+                    return li;
+                });
+                timelineList.replaceChildren.apply(timelineList, items);
+                timelineList.hidden = !items.length;
+                if (timelineEmpty) timelineEmpty.hidden = !!items.length;
+            })
+            .catch(function () {});
+    }
 
     function tell(text) { note.textContent = text; }
     function waiting(text) { img.hidden = true; wait.hidden = false; say.textContent = text; }
@@ -46,7 +85,10 @@
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (s) {
                 if (!s || !s.state) return;
+                lastCheck = Date.now();
+                if (s.state !== state) timeline();
                 state = s.state;
+                header(s);
                 if (state === 'running') { placingSince = 0; draw(); }
                 else if (state === 'ended') waiting(s.end_reason === 'unplaceable' ? 'No machine had room for it in time, so it stopped. Start it again, or on one of your own machines.' : 'This computer has stopped.');
                 else if (state === 'placing') {
@@ -68,7 +110,8 @@
             .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, b: b }; }); })
             .then(function (x) {
                 var b = x.b || {};
-                if (x.ok && (!b.result || b.result === 'ack')) { tell(done); setTimeout(draw, 250); return; }
+                if (x.ok && (!b.result || b.result === 'ack')) { tell(done); setTimeout(draw, 250); timeline(); return; }
+                timeline();
                 if (b.code === 'run.session.control_held') { tell('Someone else holds the controls. Take over to use it.'); return; }
                 if (b.code === 'run.session.not_running') { check(); }
                 tell(b.reason || b.title || b.detail || 'The computer did not take that.');
@@ -134,6 +177,7 @@
 
     document.addEventListener('visibilitychange', function () { if (!document.hidden) draw(); });
     setInterval(draw, 1000);
-    setInterval(function () { if (state !== 'running' || fails >= 3) check(); }, 4000);
+    // A starting desk is asked every 4 s; a running one every 15 s, for its seconds used (and whether it still runs).
+    setInterval(function () { if (state !== 'running' || fails >= 3 || (!document.hidden && Date.now() - lastCheck > 15000)) check(); }, 4000);
     if (state === 'running') draw(); else check();
 }());
