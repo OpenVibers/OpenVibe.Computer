@@ -6,6 +6,13 @@ const { send } = require('./layout');
 const { priceText, kinds, templates, priceLine } = require('./product');
 const { hourWords } = require('./prices');
 
+const fs = require('fs');
+const path = require('path');
+// The live screen's script by its content hash, like the stylesheet: a fix is a new URL, never an hour-old copy.
+const SCREEN_JS = `/js/computer-screen.js?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'computer-screen.js'))).digest('hex').slice(0, 12)}`;
+// How a Link machine becomes a desk host (a role never installs anything: Link's installer does, Linux x86-64).
+const DESK_HOST_DOC = 'https://github.com/OpenVibers/OpenVibe.Link/blob/main/docs/computer.md#desk-hosts---desk-host-link-v0200';
+
 function createPages({ config, run, sso, machines = null, prices = null }) {
     const r = express.Router();
     // openvibe-sdk/sso gives the person's claims and no `kind`: asking for kind 'user' made every signed-in person a guest here, so nobody could start a
@@ -15,10 +22,12 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     // Where it runs (12-08 walk: the form offered a template and no machine): OpenVibe's machines at the hour's price, or one
     // of your own Link machines that hosts desks, free. An offline machine is listed but cannot be picked.
     const hostsOf = (mine) => (mine || []).filter((x) => Array.isArray(x.roles) && x.roles.includes('desks.host'));
+    // 12-13 (UI note #654): a machine of yours that hosts no desks was left out with no word; it is listed, not pickable, with why.
+    const notHostsOf = (mine) => (mine || []).filter((x) => !(Array.isArray(x.roles) && x.roles.includes('desks.host')));
     // Choices as rows you tap, never a native select (UI note #474, 12-11: at 390 px the select cut the price to "10¢ an
     // hour l…"): each row names the place and says its price on its own line, so nothing is cut.
     const pickRow = (name, value, title, line, { checked = false, disabled = false } = {}) => `<label class="pick-row${disabled ? ' is-off' : ''}"><input class="pick-in" type="radio" name="${esc(name)}" value="${esc(value)}"${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}><span class="pick-body"><b>${esc(title)}</b>${line ? `<small>${esc(line)}</small>` : ''}</span></label>`;
-    const whereSelect = (k, mine, hour) => `<fieldset class="pick"><legend>Where it runs</legend>${pickRow('where', 'openvibe', 'OpenVibe\'s machines', hour == null ? 'priced by the hour' : (config && config.charging) ? `${hourWords(hour)} an hour` : `free today, ${hourWords(hour)} an hour later`, { checked: true })}${hostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, x.online ? 'free' : 'free · offline', { disabled: !x.online })).join('')}</fieldset>`;
+    const whereSelect = (k, mine, hour) => `<fieldset class="pick"><legend>Where it runs</legend>${pickRow('where', 'openvibe', 'OpenVibe\'s machines', hour == null ? 'priced by the hour' : (config && config.charging) ? `${hourWords(hour)} an hour` : `free today, ${hourWords(hour)} an hour later`, { checked: true })}${hostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, x.online ? 'free' : 'free · offline', { disabled: !x.online })).join('')}${notHostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, 'does not run computers yet', { disabled: true })).join('')}${notHostsOf(mine).length ? `<p class="fine-print pick-why">A machine of yours runs computers once its Link is installed as a desk host (Linux). <a href="${DESK_HOST_DOC}">How to set it up</a></p>` : ''}</fieldset>`;
     const card = (k, where = '') => `<article class="kind-card kind-card--ready"><span class="eyebrow">${esc(k.badge)}</span><h3>${esc(k.name)}</h3><p>${esc(k.for)}</p><p class="runs">Runs on ${esc(k.runs)}</p><form method="post" action="/start"><input type="hidden" name="kind" value="${esc(k.id)}"><fieldset class="pick pick--chips"><legend>Start from template</legend>${pickRow('template', 'browser', 'Browser', '', { checked: true })}${pickRow('template', 'throwaway', 'Throwaway', '')}${pickRow('template', 'kept-browser', 'Kept browser', 'not available on this machine', { disabled: true })}</fieldset>${where}<button class="button-primary" type="submit">Start a ${esc(k.name.toLowerCase())}</button></form></article>`;
     const soon = (k) => `<li class="kind-soon"><b>${esc(k.name)}</b><span>${esc(k.for)}</span><small>${esc(k.runs.replace(/\.$/, ''))}</small></li>`;
     r.get('/', async (req, res) => {
@@ -63,6 +72,18 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         try { const session = await run.create(tokenOf(req), { kind: 'browser', template, ...(machine ? { machine } : {}), idempotency_key: `computer:${crypto.randomUUID()}` }); return res.redirect(303, `/computers/${encodeURIComponent(session.id)}`); }
         catch (e) { send(res, { title: 'Could not start computer', body: `<section class="page-intro"><h1>Could not start this computer</h1><p>${esc(e.message)}</p><a href="/#start">Try again</a></section>`, viewer, config, path: '/' }, e.status || 503); }
     });
+    // The live screen (UI note #653, 12-13): Run's still each second, and your taps, typing and keys sent to the desk.
+    const screenOf = (session) => {
+        if (session.state === 'ended') return '<div class="live"><div class="live-frame"><div class="live-wait"><span class="screen-led"></span><p>This computer has stopped. <a href="/#start">Start another</a></p></div></div></div>';
+        const running = session.state === 'running';
+        return `<div class="live" data-live data-id="${esc(session.id)}" data-state="${esc(session.state)}">`
+            + `<div class="live-frame" data-live-frame><img class="live-img" data-live-img alt="This computer's screen" hidden><div class="live-wait" data-live-wait><span class="screen-led"></span><p data-live-say>${running ? 'Connecting to the screen…' : 'Starting the desk. The screen shows here when it is ready.'}</p></div></div>`
+            + '<form class="live-bar" data-live-open><label class="sr-only" for="live-url">Go to an address</label><input id="live-url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Go to an address" required><button class="button-primary">Go</button></form>'
+            + '<form class="live-bar" data-live-type><label class="sr-only" for="live-text">Type into the page</label><input id="live-text" name="text" type="text" autocomplete="off" placeholder="Type into the page" maxlength="2000" required><button class="button-secondary">Type</button></form>'
+            + '<div class="live-keys"><button type="button" class="button-quiet" data-back><i data-ov-icon="arrow-left" aria-hidden="true"></i> Back</button><button type="button" class="button-quiet" data-key="Return">Enter</button><button type="button" class="button-quiet" data-key="Tab">Tab</button><button type="button" class="button-quiet" data-key="Escape">Esc</button><button type="button" class="button-quiet" data-scroll="-5" aria-label="Scroll up"><i data-ov-icon="arrow-up" aria-hidden="true"></i></button><button type="button" class="button-quiet" data-scroll="5" aria-label="Scroll down"><i data-ov-icon="arrow-down" aria-hidden="true"></i></button></div>'
+            + '<p class="fine-print" data-live-note role="status">Tap the picture to click there.</p>'
+            + `<script src="${SCREEN_JS}" defer></script></div>`;
+    };
     r.get('/computers/:id', async (req, res) => {
         const viewer = viewerOf(req); if (viewer.kind !== 'user') return res.redirect(303, `/auth/login?next=${encodeURIComponent(req.originalUrl)}`);
         try {
@@ -71,7 +92,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
             const holder = control.lease?.holder;
             const actions = (timeline.actions || []).map((a) => `<li><strong>${esc(a.action || a.kind)}</strong><span>${esc(a.actor.kind)} · ${esc(a.result)}${a.code ? ` · ${esc(a.code)}` : ''}</span><time>${esc(a.at)}</time></li>`).join('');
             const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow">${esc(session.state)} · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. ${esc(session.placement?.machine || 'Run is choosing a machine')} · ${esc(session.usage?.desk_seconds || 0)} seconds used.</p></section>
-            <section class="screen-panel"><div class="screen-placeholder"><span class="screen-led"></span><h2>Live screen connects through Run</h2><p>Run currently exposes one-off screen commands. Live streaming is not available yet.</p></div><div class="mode-panel"><span class="eyebrow">WHO HOLDS THE CONTROLS</span><h2>${holder ? `${esc(holder.kind)} · ${esc(holder.subject || 'nobody')}` : 'Controls are free'}</h2><p class="fine-print">Lease ${esc(control.lease?.seq || 1)} · ${control.lease?.expires_ms ? `expires ${esc(new Date(control.lease.expires_ms).toISOString())}` : 'no expiry'}</p><form method="post" action="/computers/${encodeURIComponent(session.id)}/handoff"><button class="button-primary" ${session.state === 'ended' ? 'disabled' : ''}>Take over</button></form></div></section><section class="timeline"><span class="eyebrow">ACTIVITY</span><h2>Action timeline</h2>${actions ? `<ol class="computer-list">${actions}</ol>` : '<p>No commands recorded yet.</p>'}<p class="fine-print">${esc(snapshot.message || 'Snapshots are not available on this machine.')}</p></section>`;
+            <section class="screen-panel">${screenOf(session)}<div class="mode-panel"><span class="eyebrow">WHO HOLDS THE CONTROLS</span><h2>${holder ? `${esc(holder.kind)} · ${esc(holder.subject || 'nobody')}` : 'Controls are free'}</h2><p class="fine-print">Lease ${esc(control.lease?.seq || 1)} · ${control.lease?.expires_ms ? `expires ${esc(new Date(control.lease.expires_ms).toISOString())}` : 'no expiry'}</p><form method="post" action="/computers/${encodeURIComponent(session.id)}/handoff"><button class="button-primary" ${session.state === 'ended' ? 'disabled' : ''}>Take over</button></form></div></section><section class="timeline"><span class="eyebrow">ACTIVITY</span><h2>Action timeline</h2>${actions ? `<ol class="computer-list">${actions}</ol>` : '<p>No commands recorded yet.</p>'}<p class="fine-print">${esc(snapshot.message || 'Snapshots are not available on this machine.')}</p></section>`;
             send(res, { title: 'Your browser computer', body, viewer, config, path: req.path });
         } catch (e) { send(res, { title: 'Computer unavailable', body: `<section class="page-intro"><h1>Computer unavailable</h1><p>${esc(e.message)}</p><a href="/">Back to your computers</a></section>`, viewer, config, path: req.path }, e.status || 503); }
     });

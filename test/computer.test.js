@@ -33,6 +33,14 @@ test('home renders signed out and signed in; sign-in and computer controls are v
     const detail = await fetch(`${s.base}/computers/ses_a`, { headers: { cookie: 'ov_token=person-a' } }); const page = await detail.text();
     assert.match(page, /person · usr_a/); assert.match(page, /Snapshots are not available on this machine/);
     assert.match(page, /Take over/); assert.equal(calls[0][1], 'person-a'); assert.deepEqual(calls[1], ['get', 'person-a', 'ses_a']);
+    // UI note #653 (12-13): the live screen and its controls, never "Live streaming is not available yet".
+    assert.doesNotMatch(page, /Live streaming is not available yet/);
+    assert.match(page, /<div class="live" data-live data-id="ses_a" data-state="running">/);
+    assert.match(page, /data-live-open>.*placeholder="Go to an address"/);
+    assert.match(page, /data-live-type>.*placeholder="Type into the page"/);
+    assert.match(page, /data-key="Return">Enter</);
+    assert.match(page, /<script src="\/js\/computer-screen\.js\?v=[0-9a-f]{12}" defer><\/script>/, 'the screen script by its content hash');
+    assert.equal((await fetch(`${s.base}${page.match(/\/js\/computer-screen\.js\?v=[0-9a-f]{12}/)[0]}`)).status, 200);
     for (const path of ['/templates', '/pricing', '/docs', '/updates']) { const r = await fetch(`${s.base}${path}`); assert.equal(r.status, 200, `${path} renders signed out`); }
     for (const path of ['/templates', '/pricing', '/docs', '/updates']) { const r = await fetch(`${s.base}${path}`, { headers: { cookie: 'ov_token=person-a' } }); assert.equal(r.status, 200, `${path} renders signed in`); }
     assert.equal((await fetch(`${s.base}/openapi.json`)).status, 200); assert.equal((await fetch(`${s.base}/.well-known/agent.json`)).status, 200);
@@ -85,6 +93,32 @@ test('screen, act, stop and take-back map to Run', async (t) => {
     assert.equal(calls[0][2].kind, 'screen'); assert.equal(calls[1][2].kind, 'browser'); assert.deepEqual(calls[2], ['user-token-A', 'ses_a', 'stop']); assert.deepEqual(calls[3], ['user-token-A', 'ses_a', 'take']);
 });
 
+test('the live still passes a picture through the person\'s token, never kept; anything else is refused', async (t) => {
+    const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+    const asked = []; let answer = { type: 'image/png', bytes: PNG };
+    const run = { still: async (token, id) => { asked.push([token, id]); if (answer instanceof Error) throw answer; return answer; } };
+    const s = await serve({ run }); t.after(s.close);
+    assert.equal((await fetch(`${s.base}/api/v1/computers/ses_a/still`)).status, 401, 'signed out: no picture');
+    const r = await fetch(`${s.base}/api/v1/computers/ses_a/still`, { headers: { cookie: 'ov_token=person-a' } });
+    assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png');
+    assert.equal(r.headers.get('cache-control'), 'private, no-store'); assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), PNG); assert.deepEqual(asked[0], ['person-a', 'ses_a']);
+    answer = { type: 'text/html', bytes: Buffer.from('<script>') };
+    assert.equal((await fetch(`${s.base}/api/v1/computers/ses_a/still`, { headers: { cookie: 'ov_token=person-a' } })).status, 502, 'not a picture: refused');
+    answer = Object.assign(new Error('no such session'), { status: 404, code: 'run.session.not_found' });
+    assert.equal((await fetch(`${s.base}/api/v1/computers/ses_b/still`, { headers: { cookie: 'ov_token=person-a' } })).status, 404, 'Run\'s answer passes on');
+    const seen = []; const client = createRunClient({ baseUrl: 'https://run.example', fetchImpl: async (url, o) => { seen.push([url, o.headers.authorization]); return { ok: true, headers: new Map([['content-type', 'image/jpeg; q=1']]), arrayBuffer: async () => new Uint8Array([1, 2]).buffer }; } });
+    const shot = await client.still('tok', 'ses_c');
+    assert.deepEqual(seen, [['https://run.example/api/v1/sessions/ses_c/still', 'Bearer tok']]); assert.equal(shot.type, 'image/jpeg'); assert.equal(shot.bytes.length, 2);
+});
+
+test('an ended computer says so, with no controls', async (t) => {
+    const run = { get: async (_t, id) => ({ id, kind: 'browser', state: 'ended', usage: {} }), control: async () => ({ lease: null }), timeline: async () => ({ actions: [] }), snapshot: async () => ({}) };
+    const s = await serve({ run }); t.after(s.close);
+    const page = await (await fetch(`${s.base}/computers/ses_e`, { headers: { cookie: 'ov_token=person-a' } })).text();
+    assert.match(page, /This computer has stopped/); assert.doesNotMatch(page, /data-live-open|computer-screen\.js/);
+});
+
 test('Run client sends the original bearer token on each upstream request', async () => {
     const seen = []; const client = createRunClient({ baseUrl: 'https://run.example', fetchImpl: async (url, options) => { seen.push([url, options.headers.authorization, options.method]); return { ok: true, json: async () => ({ sessions: [] }) }; } });
     await client.list('one-token'); await client.get('another-token', 'ses_abc'); await client.create('third-token', { kind: 'browser', template: 'throwaway' });
@@ -132,7 +166,9 @@ test('the price before Start comes from Billing, and you pick where it runs (12-
     assert.match(html, /<input class="pick-in" type="radio" name="where" value="openvibe" checked><span class="pick-body"><b>OpenVibe(&#39;|')s machines<\/b><small>free today, 10¢ an hour later<\/small>/);
     assert.match(html, /name="where" value="dev_1"><span class="pick-body"><b>Studio PC<\/b><small>free<\/small>/, 'your desk host, free');
     assert.match(html, /<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="dev_2" disabled><span class="pick-body"><b>Laptop<\/b><small>free · offline<\/small>/, 'offline: listed, not pickable');
-    assert.doesNotMatch(html, /name="where" value="dev_3"/, 'a machine that hosts no desks is not offered (it still shows under Your machines)');
+    // UI note #654 (12-13): a machine that hosts no desks is listed, not pickable, with why and how.
+    assert.match(html, /<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="dev_3" disabled><span class="pick-body"><b>Printer box<\/b><small>does not run computers yet<\/small>/, 'not a desk host: listed with why');
+    assert.match(html, /runs computers once its Link is installed as a desk host \(Linux\)\. <a href="https:\/\/github\.com\/OpenVibers\/OpenVibe\.Link\/blob\/main\/docs\/computer\.md#desk-hosts---desk-host-link-v0200">How to set it up<\/a>/);
     assert.doesNotMatch(html, /<select/, 'no native select on the start card');
     const pricing = await (await fetch(`${s.base}/pricing`)).text();
     assert.match(pricing, /10¢ an hour, charged by the minute/); assert.match(pricing, /href="https:\/\/billing\.openvibe\.network\/prices"/); // the readable price list (Billing #412)

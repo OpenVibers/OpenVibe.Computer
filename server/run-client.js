@@ -26,6 +26,13 @@ function createRunClient({ baseUrl, fetchImpl = globalThis.fetch }) {
         take: (token, id) => request(token, `/sessions/${encodeURIComponent(id)}/control/take`, { method: 'POST', body: {} }),
         timeline: (token, id) => request(token, `/sessions/${encodeURIComponent(id)}/timeline`),
         snapshot: (token, id) => request(token, `/sessions/${encodeURIComponent(id)}/snapshot`),
+        // The newest frame of the session's desk (Run: at most once a second, at most 640 px wide), as bytes.
+        still: async (token, id) => {
+            const res = await fetchImpl(`${baseUrl}/api/v1/sessions/${encodeURIComponent(id)}/still`, { headers: { authorization: `Bearer ${token}`, accept: 'image/*' }, signal: AbortSignal.timeout(8000) });
+            if (!res.ok) throw new RunError(res.status, await res.json().catch(() => ({})));
+            const type = String((res.headers && res.headers.get && res.headers.get('content-type')) || '').split(';')[0].trim().toLowerCase();
+            return { type, bytes: Buffer.from(await res.arrayBuffer()) };
+        },
     };
 }
 module.exports = { createRunClient, RunError };

@@ -1,0 +1,132 @@
+/*
+ * A computer's live screen (UI note #653, 12-13): the session page showed "Live streaming is not available yet" and no
+ * control, though Run has a live still (GET /api/v1/sessions/{id}/still, at most once a second) and commands. This
+ * draws the newest picture each second while the tab is visible, and sends what you do on it through Computer's own
+ * /api/v1/computers/{id}/act: a tap clicks there, the wheel or the arrows scroll, the bars open an address or type,
+ * and the keys press Enter, Tab, Esc or go Back.
+ */
+(function () {
+    'use strict';
+    var root = document.querySelector('[data-live]');
+    if (!root) return;
+    var api = '/api/v1/computers/' + encodeURIComponent(root.getAttribute('data-id'));
+    var frame = root.querySelector('[data-live-frame]');
+    var img = root.querySelector('[data-live-img]');
+    var wait = root.querySelector('[data-live-wait]');
+    var say = root.querySelector('[data-live-say]');
+    var note = root.querySelector('[data-live-note]');
+    var state = root.getAttribute('data-state');
+    var loading = false, fails = 0, lastScroll = 0;
+
+    function tell(text) { note.textContent = text; }
+    function waiting(text) { img.hidden = true; wait.hidden = false; say.textContent = text; }
+
+    // The newest picture, loaded beside the old one and swapped in when it is whole, so the screen never flashes.
+    function draw() {
+        if (loading || document.hidden || state !== 'running') return;
+        loading = true;
+        var next = new Image();
+        next.onload = function () {
+            loading = false; fails = 0;
+            next.className = img.className; next.alt = img.alt;
+            next.setAttribute('data-live-img', '');
+            img.replaceWith(next); img = next;
+            wait.hidden = true;
+        };
+        next.onerror = function () {
+            loading = false; fails += 1;
+            if (fails === 3) waiting('The screen is not answering. It keeps trying.');
+        };
+        next.src = api + '/still?t=' + Date.now();
+    }
+
+    // The session's state: a starting desk shows its screen once it runs; a stopped one says so.
+    function check() {
+        return fetch(api, { credentials: 'same-origin', headers: { accept: 'application/json' } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (s) {
+                if (!s || !s.state) return;
+                state = s.state;
+                if (state === 'running') draw();
+                else if (state === 'ended') waiting('This computer has stopped.');
+                else waiting('Starting the desk. The screen shows here when it is ready.');
+            })
+            .catch(function () {});
+    }
+
+    function send(cmd, done) {
+        if (state !== 'running') { tell('The desk is not running yet.'); return; }
+        tell('Sending…');
+        fetch(api + '/act', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(cmd) })
+            .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, b: b }; }); })
+            .then(function (x) {
+                var b = x.b || {};
+                if (x.ok && (!b.result || b.result === 'ack')) { tell(done); setTimeout(draw, 250); return; }
+                if (b.code === 'run.session.control_held') { tell('Someone else holds the controls. Take over to use it.'); return; }
+                if (b.code === 'run.session.not_running') { check(); }
+                tell(b.reason || b.title || b.detail || 'The computer did not take that.');
+            })
+            .catch(function () { tell('Could not reach Computer. Check your connection.'); });
+    }
+
+    // Where on the picture, in the picture's own pixels (the machine scales them to its screen).
+    function spot(e) {
+        if (img.hidden || !img.naturalWidth) return null;
+        var r = img.getBoundingClientRect();
+        var x = Math.round((e.clientX - r.left) / r.width * img.naturalWidth);
+        var y = Math.round((e.clientY - r.top) / r.height * img.naturalHeight);
+        if (x < 0 || y < 0 || x > img.naturalWidth || y > img.naturalHeight) return null;
+        return { x: x, y: y, width: img.naturalWidth, height: img.naturalHeight };
+    }
+    function middle() {
+        return img.naturalWidth ? { x: Math.round(img.naturalWidth / 2), y: Math.round(img.naturalHeight / 2), width: img.naturalWidth, height: img.naturalHeight } : {};
+    }
+    function scroll(dy, at) {
+        var v = at || middle();
+        send({ kind: 'input', value: { action: 'scroll', dy: dy, x: v.x, y: v.y, width: v.width, height: v.height } }, dy > 0 ? 'Scrolled down.' : 'Scrolled up.');
+    }
+
+    frame.addEventListener('click', function (e) {
+        var at = spot(e);
+        if (at) send({ kind: 'input', value: { action: 'click', x: at.x, y: at.y, width: at.width, height: at.height } }, 'Clicked.');
+    });
+    frame.addEventListener('wheel', function (e) {
+        var at = spot(e);
+        if (!at) return;
+        e.preventDefault();
+        var now = Date.now();
+        if (now - lastScroll < 300) return;
+        lastScroll = now;
+        scroll(e.deltaY > 0 ? 3 : -3, at);
+    }, { passive: false });
+
+    root.querySelector('[data-live-open]').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var field = e.target.elements.url;
+        var url = field.value.trim();
+        if (!url) return;
+        if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+        send({ kind: 'browser', value: { action: 'open', url: url } }, 'Opened ' + url);
+    });
+    root.querySelector('[data-live-type]').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var field = e.target.elements.text;
+        var text = field.value;
+        if (!text) return;
+        send({ kind: 'input', value: { action: 'type', text: text.slice(0, 2000) } }, 'Typed.');
+        field.value = '';
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-key]'), function (b) {
+        b.addEventListener('click', function () { send({ kind: 'input', value: { action: 'key', keys: b.getAttribute('data-key') } }, 'Pressed ' + b.textContent.trim() + '.'); });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-scroll]'), function (b) {
+        b.addEventListener('click', function () { scroll(Number(b.getAttribute('data-scroll'))); });
+    });
+    var back = root.querySelector('[data-back]');
+    if (back) back.addEventListener('click', function () { send({ kind: 'browser', value: { action: 'back' } }, 'Went back.'); });
+
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) draw(); });
+    setInterval(draw, 1000);
+    setInterval(function () { if (state !== 'running' || fails >= 3) check(); }, 4000);
+    if (state === 'running') draw(); else check();
+}());

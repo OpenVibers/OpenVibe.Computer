@@ -39,6 +39,17 @@ function createApi({ run, sso, machines = null }) {
     }));
     r.get('/computers/:id', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.get(t, req.params.id)); }));
     r.post('/computers/:id/stop', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.stop(t, req.params.id)); }));
+    // The live screen (UI note #653): the desk's newest picture through the person's own token. Only a picture
+    // passes, and nothing keeps it.
+    const STILL_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    r.get('/computers/:id/still', wrap(async (req, res) => {
+        const t = token(req, res); if (!t) return;
+        const shot = await run.still(t, req.params.id);
+        if (!STILL_TYPES.has(shot.type)) return res.status(502).type('application/problem+json').json({ type: 'about:blank', title: 'The screen did not answer with a picture', status: 502, code: 'computer.still.not_image' });
+        res.set('Cache-Control', 'private, no-store');
+        res.set('X-Content-Type-Options', 'nosniff');
+        res.type(shot.type).send(shot.bytes);
+    }));
     r.post('/computers/:id/screenshot', wrap(async (req, res) => {
         const t = token(req, res); if (!t) return;
         const width = Math.min(1920, Math.max(320, Number(req.body?.max_width) || 1280));
