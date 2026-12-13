@@ -39,6 +39,8 @@ function createApi({ run, sso, machines = null }) {
     }));
     r.get('/computers/:id', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.get(t, req.params.id)); }));
     r.post('/computers/:id/stop', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.stop(t, req.params.id)); }));
+    // The session page's activity list, kept current by its screen script (12-13: it was drawn once, at load).
+    r.get('/computers/:id/timeline', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.timeline(t, req.params.id)); }));
     // The live screen (UI note #653): the desk's newest picture through the person's own token. Only a picture
     // passes, and nothing keeps it.
     const STILL_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
