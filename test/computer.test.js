@@ -117,6 +117,10 @@ test('an ended computer says so, with no controls', async (t) => {
     const s = await serve({ run }); t.after(s.close);
     const page = await (await fetch(`${s.base}/computers/ses_e`, { headers: { cookie: 'ov_token=person-a' } })).text();
     assert.match(page, /This computer has stopped/); assert.doesNotMatch(page, /data-live-open|computer-screen\.js/);
+    // UI note #675 (12-13): a computer Run is still placing says so, not "Starting the desk".
+    run.get = async (_t, id) => ({ id, kind: 'browser', state: 'placing', usage: {} });
+    const placing = await (await fetch(`${s.base}/computers/ses_p`, { headers: { cookie: 'ov_token=person-a' } })).text();
+    assert.match(placing, /data-state="placing"/); assert.match(placing, /Finding a machine with room…/);
 });
 
 test('Run client sends the original bearer token on each upstream request', async () => {

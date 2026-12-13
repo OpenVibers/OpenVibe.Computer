@@ -16,7 +16,7 @@
     var say = root.querySelector('[data-live-say]');
     var note = root.querySelector('[data-live-note]');
     var state = root.getAttribute('data-state');
-    var loading = false, fails = 0, lastScroll = 0;
+    var loading = false, fails = 0, lastScroll = 0, placingSince = state === 'placing' ? Date.now() : 0;
 
     function tell(text) { note.textContent = text; }
     function waiting(text) { img.hidden = true; wait.hidden = false; say.textContent = text; }
@@ -47,8 +47,15 @@
             .then(function (s) {
                 if (!s || !s.state) return;
                 state = s.state;
-                if (state === 'running') draw();
-                else if (state === 'ended') waiting('This computer has stopped.');
+                if (state === 'running') { placingSince = 0; draw(); }
+                else if (state === 'ended') waiting(s.end_reason === 'unplaceable' ? 'No machine had room for it in time, so it stopped. Start it again, or on one of your own machines.' : 'This computer has stopped.');
+                else if (state === 'placing') {
+                    // 12-13 (UI note #675): Run looks for a machine with room until the session's time runs out; say so,
+                    // and after half a minute say what else works, rather than "Starting" forever.
+                    if (!placingSince) placingSince = Date.now();
+                    waiting(Date.now() - placingSince < 30000 ? 'Finding a machine with room…'
+                        : 'No machine has room for it yet. It keeps trying; or stop it and start it on one of your own machines.');
+                }
                 else waiting('Starting the desk. The screen shows here when it is ready.');
             })
             .catch(function () {});
