@@ -165,6 +165,15 @@ test('the price before Start comes from Billing, and you pick where it runs (12-
     // Rows you tap, not a native select (UI note #474, 12-11): the place, then its price on its own line.
     assert.match(html, /<input class="pick-in" type="radio" name="where" value="openvibe" checked><span class="pick-body"><b>OpenVibe(&#39;|')s machines<\/b><small>free today, 10¢ an hour later<\/small>/);
     assert.match(html, /name="where" value="dev_1"><span class="pick-body"><b>Studio PC<\/b><small>free<\/small>/, 'your desk host, free');
+    // UI note #655 (12-13): /?where=<machine> arrives with that machine chosen, only when it can take the computer.
+    const chosen = await (await fetch(`${s.base}/?where=dev_1`, { headers: { cookie: 'ov_token=person-a' } })).text();
+    assert.match(chosen, /name="where" value="dev_1" checked>/, 'your online desk host, chosen');
+    assert.doesNotMatch(chosen, /name="where" value="openvibe" checked>/);
+    const offline = await (await fetch(`${s.base}/?where=dev_2`, { headers: { cookie: 'ov_token=person-a' } })).text();
+    assert.match(offline, /name="where" value="openvibe" checked>/, 'offline: OpenVibe\'s machines, as always');
+    assert.doesNotMatch(offline, /value="dev_2" checked/);
+    const notHost = await (await fetch(`${s.base}/?where=dev_3`, { headers: { cookie: 'ov_token=person-a' } })).text();
+    assert.match(notHost, /name="where" value="openvibe" checked>/, 'not a desk host: never chosen');
     assert.match(html, /<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="dev_2" disabled><span class="pick-body"><b>Laptop<\/b><small>free · offline<\/small>/, 'offline: listed, not pickable');
     // UI note #654 (12-13): a machine that hosts no desks is listed, not pickable, with why and how.
     assert.match(html, /<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="dev_3" disabled><span class="pick-body"><b>Printer box<\/b><small>does not run computers yet<\/small>/, 'not a desk host: listed with why');
