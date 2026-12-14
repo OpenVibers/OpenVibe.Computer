@@ -4,9 +4,12 @@ const minutes = (n) => `${Math.floor(n / 60)} ${Math.floor(n / 60) === 1 ? 'hour
 const freeText = (value, proposed) => value == null ? `Not configured · ${proposed}` : `${minutes(value)} included`;
 /** An hour on OpenVibe's machines in words: "10¢ an hour", from OpenVibe.Billing's price list (12-08). */
 const cloudText = (hourNano) => (hourNano == null ? 'priced by the hour (the price shows here before you start)' : `${hourWords(hourNano)} an hour, charged by the minute`);
-const priceText = (hourNano) => cloudText(hourNano);
+/** The same with today's charge first while paying has not opened (12-13, Codex's UI note #759: the Pricing intro said
+ *  "free today" while its own card said "10¢ an hour, charged by the minute" with nothing about later). */
+const cloudNow = (hourNano, config) => (hourNano != null && !(config && config.charging) ? `free today; ${cloudText(hourNano)} once paying opens` : cloudText(hourNano));
+const priceText = (hourNano, config) => { const t = cloudNow(hourNano, config); return t.charAt(0).toUpperCase() + t.slice(1); };
 function kinds(config, hourNano = null) {
-    const cloud = `OpenVibe's machines: ${cloudText(hourNano)}`;
+    const cloud = `OpenVibe's machines: ${cloudNow(hourNano, config)}`;
     return [
         { id: 'browser', name: 'Browser', badge: 'QUICK TASKS', for: 'A private browser for a task, an AI errand, or a shared screen.', runs: 'OpenVibe workers or your Link machines.', price: `Your Link machine: free · ${cloud}`, available: true },
         { id: 'kept-browser', name: 'Kept browser', badge: 'YOUR SITES', for: 'A browser that stays signed in with an encrypted profile.', runs: 'OpenVibe workers or your Link machines.', price: `Your Link machine: free · ${cloud}`, available: false },

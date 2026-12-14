@@ -185,6 +185,8 @@ test('the price before Start comes from Billing, and you pick where it runs (12-
     assert.doesNotMatch(html, /<select/, 'no native select on the start card');
     const pricing = await (await fetch(`${s.base}/pricing`)).text();
     assert.match(pricing, /10¢ an hour, charged by the minute/); assert.match(pricing, /href="https:\/\/billing\.openvibe\.network\/prices"/); // the readable price list (Billing #412)
+    // UI note #759 (12-13): the card says what the intro says while paying has not opened, never a bare price.
+    assert.match(pricing, /<h2>OpenVibe(&#39;|')s machines<\/h2><p>Free today; 10¢ an hour, charged by the minute once paying opens\.<\/p>/, 'the card: free today, the rate after');
 
     const start = (form) => fetch(`${s.base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'ov_token=person-a' }, body: new URLSearchParams(form) });
     assert.equal((await start({ kind: 'browser', template: 'browser', where: 'dev_1' })).status, 303);
