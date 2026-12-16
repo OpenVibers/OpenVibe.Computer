@@ -71,15 +71,55 @@ test('facade forwards only the presented person token to Run', async (t) => {
     assert.deepEqual(received, ['user-token-A', 'user-token-B']);
 });
 
+test('Templates keeps the choice through sign-in and requires placement before Run starts', async (t) => {
+    const calls = [];
+    const run = { list: async () => ({ sessions: [] }), create: async (token, body) => { calls.push([token, body]); return { id: 'ses_started' }; } };
+    const machines = { list: async () => ({ machines: [{ id: 'dev_1', name: 'Dell', roles: ['desks.host'], online: true }] }) };
+    const s = await serve({ run, machines, prices: { hourNano: async () => 100000000 } }); t.after(s.close);
+    const headers = { cookie: 'ov_token=person-a' };
+    const get = async (path, h) => (await fetch(s.base + path, { headers: h })).text();
+    const start = (body, h = headers) => fetch(s.base + '/start', { method: 'POST', redirect: 'manual', headers: h, body: new URLSearchParams(body) });
+
+    const guest = await get('/templates');
+    assert.doesNotMatch(guest, /action="\/start"/);
+    const login = guest.match(/href="([^"]+)">Choose Throwaway/)[1];
+    const url = new URL(login, s.base);
+    assert.equal(url.pathname, '/auth/login');
+    const review = url.searchParams.get('next');
+    assert.equal(review, '/?template=throwaway#start');
+    assert.equal((await start({ template: 'throwaway' }, {})).headers.get('location'), login);
+    const signed = await get('/templates', headers);
+    assert.ok(signed.includes('href="' + review + '"'));
+    assert.doesNotMatch(signed, /action="\/start"|template=kept-browser/);
+
+    const picker = await get(review, headers);
+    assert.match(picker, /name="template" value="throwaway" checked/);
+    assert.match(picker, /name="where" value="dev_1"/);
+    assert.match(picker, /name="where" value="openvibe" required/);
+    assert.doesNotMatch(picker, /name="where" [^>]*checked/);
+    const missing = await start({ template: 'throwaway' });
+    assert.equal(missing.status, 303);
+    assert.equal(missing.headers.get('location'), review);
+    assert.equal((await start({ template: 'kept-browser', where: 'openvibe' })).status, 303);
+    assert.equal(calls.length, 0);
+
+    const started = await start({ template: 'throwaway', where: 'dev_1' });
+    assert.equal(started.headers.get('location'), '/computers/ses_started');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], 'person-a');
+    assert.equal(calls[0][1].template, 'throwaway');
+    assert.equal(calls[0][1].machine, 'dev_1');
+});
+
 test('starting from the home page is a signed-in POST to Run', async (t) => {
     const calls = []; const run = { create: async (token, body) => { calls.push([token, body]); return { id: 'ses_started' }; } };
     const s = await serve({ run }); t.after(s.close);
     const guest = await fetch(`${s.base}/start`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'kind=browser', redirect: 'manual' });
     assert.equal(guest.status, 303); assert.match(guest.headers.get('location'), /auth\/login/); assert.equal(calls.length, 0);
-    const signed = await fetch(`${s.base}/start`, { method: 'POST', headers: { cookie: 'ov_token=person-a', 'content-type': 'application/x-www-form-urlencoded' }, body: 'kind=browser', redirect: 'manual' });
+    const signed = await fetch(`${s.base}/start`, { method: 'POST', headers: { cookie: 'ov_token=person-a', 'content-type': 'application/x-www-form-urlencoded' }, body: 'kind=browser&where=openvibe', redirect: 'manual' });
     assert.equal(signed.status, 303); assert.equal(signed.headers.get('location'), '/computers/ses_started');
     assert.equal(calls[0][0], 'person-a'); assert.equal(calls[0][1].kind, 'browser'); assert.equal(calls[0][1].template, 'browser'); assert.match(calls[0][1].idempotency_key, /^computer:/);
-    await fetch(`${s.base}/start`, { method: 'POST', headers: { cookie: 'ov_token=person-a', 'content-type': 'application/x-www-form-urlencoded' }, body: 'kind=browser&template=throwaway', redirect: 'manual' });
+    await fetch(`${s.base}/start`, { method: 'POST', headers: { cookie: 'ov_token=person-a', 'content-type': 'application/x-www-form-urlencoded' }, body: 'kind=browser&template=throwaway&where=openvibe', redirect: 'manual' });
     assert.equal(calls[1][1].template, 'throwaway');
 });
 
@@ -167,17 +207,17 @@ test('the price before Start comes from Billing, and you pick where it runs (12-
     // UI note #175 (12-08): today's charge first, then the rate to come, beside Start and in the picker.
     assert.match(html, /On OpenVibe(&#39;|')s machines: free today; 10¢ an hour, charged by the minute once paying opens with OpenVibe credits\./, 'free today, the rate after');
     // Rows you tap, not a native select (UI note #474, 12-11): the place, then its price on its own line.
-    assert.match(html, /<input class="pick-in" type="radio" name="where" value="openvibe" checked><span class="pick-body"><b>OpenVibe(&#39;|')s machines<\/b><small>free today, 10¢ an hour later<\/small>/);
+    assert.match(html, /<input class="pick-in" type="radio" name="where" value="openvibe" required><span class="pick-body"><b>OpenVibe(&#39;|')s machines<\/b><small>free today, 10¢ an hour later<\/small>/);
     assert.match(html, /name="where" value="dev_1"><span class="pick-body"><b>Studio PC<\/b><small>free<\/small>/, 'your desk host, free');
     // UI note #655 (12-13): /?where=<machine> arrives with that machine chosen, only when it can take the computer.
     const chosen = await (await fetch(`${s.base}/?where=dev_1`, { headers: { cookie: 'ov_token=person-a' } })).text();
     assert.match(chosen, /name="where" value="dev_1" checked>/, 'your online desk host, chosen');
     assert.doesNotMatch(chosen, /name="where" value="openvibe" checked>/);
     const offline = await (await fetch(`${s.base}/?where=dev_2`, { headers: { cookie: 'ov_token=person-a' } })).text();
-    assert.match(offline, /name="where" value="openvibe" checked>/, 'offline: OpenVibe\'s machines, as always');
+    assert.doesNotMatch(offline, /name="where" [^>]*checked/, 'offline: no fallback to hosted placement');
     assert.doesNotMatch(offline, /value="dev_2" checked/);
     const notHost = await (await fetch(`${s.base}/?where=dev_3`, { headers: { cookie: 'ov_token=person-a' } })).text();
-    assert.match(notHost, /name="where" value="openvibe" checked>/, 'not a desk host: never chosen');
+    assert.doesNotMatch(notHost, /name="where" [^>]*checked/, 'not a desk host: no fallback to hosted placement');
     assert.match(html, /<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="dev_2" disabled><span class="pick-body"><b>Laptop<\/b><small>free · offline<\/small>/, 'offline: listed, not pickable');
     // UI note #654 (12-13): a machine that hosts no desks is listed, not pickable, with why and how.
     assert.match(html, /<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="dev_3" disabled><span class="pick-body"><b>Printer box<\/b><small>does not run computers yet<\/small>/, 'not a desk host: listed with why');
