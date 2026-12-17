@@ -69,3 +69,5 @@ html[data-ov-motion="off"] .pick-body,html[data-ov-motion="off"] .pick-body::bef
 @media(max-width:480px){.live-keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.live-keys .button-quiet{padding:0 8px}}
 
 @media (pointer: coarse){.resource-links a{display:inline-flex;align-items:center;min-height:44px}}
+
+@media(min-width:761px){.price-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
