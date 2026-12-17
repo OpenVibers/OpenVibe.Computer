@@ -23,13 +23,18 @@ async function serve(opts) {
 
 test('home renders signed out and signed in; sign-in and computer controls are visible', async (t) => {
     const calls = [];
-    const run = { list: async (token) => { calls.push(['list', token]); return { sessions: [{ id: 'ses_a', kind: 'browser', state: 'running', usage: { desk_seconds: 12 } }] }; }, get: async (token, id) => { calls.push(['get', token, id]); return { id, kind: 'browser', state: 'running', usage: { desk_seconds: 12 } }; }, control: async () => ({ lease: { holder: { kind: 'person', subject: 'usr_a' }, seq: 1 } }), timeline: async () => ({ actions: [] }), snapshot: async () => ({ available: false, message: 'Snapshots are not available on this machine.' }), stop: async () => ({}), take: async () => ({}) };
+    const run = { list: async (token) => { calls.push(['list', token]); return { sessions: [{ id: 'ses_a', kind: 'browser', state: 'running', created_at: '2026-12-17T09:05:00.000Z', usage: { desk_seconds: 12 } }, { id: 'ses_b', kind: 'browser', state: 'ended', created_at: '2026-12-17T09:06:00.000Z', ended_at: '2026-12-17T09:07:00.000Z', usage: { desk_seconds: 60 } }] }; }, get: async (token, id) => { calls.push(['get', token, id]); return { id, kind: 'browser', state: 'running', usage: { desk_seconds: 12 } }; }, control: async () => ({ lease: { holder: { kind: 'person', subject: 'usr_a' }, seq: 1 } }), timeline: async () => ({ actions: [] }), snapshot: async () => ({ available: false, message: 'Snapshots are not available on this machine.' }), stop: async () => ({}), take: async () => ({}) };
     const s = await serve({ run }); t.after(s.close);
     const guest = await fetch(s.base); assert.equal(guest.status, 200); assert.match(await guest.text(), /Sign in with OpenVibe/);
     const home = await fetch(s.base, { headers: { cookie: 'ov_token=person-a' } }); const html = await home.text();
     assert.match(html, /<script type="application\/ld\+json">[^<]*"@type":"WebSite"/, 'the home carries the site entity for search engines');
     assert.match(html, /"name":"OpenVibe\.Computer"/);
     assert.match(html, /Your computers/); assert.match(html, /Browser/); assert.match(html, /Free on your own Link machines, with no time limit\. On OpenVibe(&#39;|')s machines: priced by the hour/, 'no price known yet: no number made up'); assert.match(html, /Coming as Run adds them/); assert.doesNotMatch(html, /hero-art|account-line/);
+    // UI note #2501: identical ended sessions need their start/end time, and the raw ses_ id stays off the list.
+    assert.match(html, /started 2026-12-17 09:06 UTC/);
+    assert.match(html, /ended 2026-12-17 09:07 UTC/);
+    assert.match(html, /…ES_B/);
+    assert.doesNotMatch(html, />ses_b</);
     const detail = await fetch(`${s.base}/computers/ses_a`, { headers: { cookie: 'ov_token=person-a' } }); const page = await detail.text();
     assert.match(page, /person · usr_a/); assert.match(page, /Snapshots are not available on this machine/);
     assert.match(page, /Take over/); assert.equal(calls[0][1], 'person-a'); assert.deepEqual(calls[1], ['get', 'person-a', 'ses_a']);
