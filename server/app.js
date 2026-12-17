@@ -9,6 +9,9 @@ const { createApi } = require('./api');
 const { createPages } = require('./pages');
 const layout = require('./layout');
 const seo = require('openvibe-shared/seo');
+const agent = require('openvibe-shared/agent-layer');
+const { descriptor, legacy } = require('./agent-descriptor');
+const agentCard = { ...legacy, ...agent.agentManifest(descriptor) };
 const configLib = require('./config');
 
 const SITE_NAME = 'OpenVibe.Computer';
@@ -35,9 +38,9 @@ function createApp(opts = {}) {
     app.use(helmet({ contentSecurityPolicy: { directives: {
         defaultSrc: ["'self'"], scriptSrc: ["'self'", "'unsafe-inline'", 'https://openvibe.network', 'https://static.cloudflareinsights.com'], styleSrc: ["'self'", "'unsafe-inline'", 'https://openvibe.network', 'https://fonts.googleapis.com'], fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'], imgSrc: ["'self'", 'data:', 'https://openvibe.network', 'https://openvibe.media'], connectSrc: ["'self'", 'https://openvibe.network', 'https://openvibe.media', 'https://openvibe.chat', 'https://billing.openvibe.network', 'https://openvibe.events', 'https://cloudflareinsights.com'], frameSrc: ["'self'", 'https://openvibe.network', 'https://openvibe.chat'], frameAncestors: ["'none'"], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'", 'https://openvibe.network'],
     } }, crossOriginEmbedderPolicy: false, referrerPolicy: { policy: 'strict-origin-when-cross-origin' } }));
-    // Every public page's Markdown version (openvibe-shared/agent-layer): /pricing.md, or Accept: text/markdown. agent.json below stays this site's own.
-    require('openvibe-shared/agent-layer').mount({ use: (mw) => app.use((req, res, next) => (req.path === '/.well-known/agent.json' ? next() : mw(req, res, next))) },
-        { descriptor: { id: 'computer', name: 'OpenVibe.Computer', home: 'https://openvibe.computer/' } });
+    // Keep the established discovery fields while sharing the same facts with Markdown and MCP discovery.
+    app.get('/.well-known/agent.json', (_req, res) => res.json(agentCard));
+    agent.mount(app, { descriptor });
     app.use(express.urlencoded({ extended: false }));
     app.use('/auth', sso.router(express));
     app.use(sso.optionalAuth());
@@ -62,7 +65,6 @@ function createApp(opts = {}) {
         sections: [{ title: 'Pages', pages: PUBLIC_PAGES }],
     })));
     app.get('/openapi.json', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'openapi.json')));
-    app.get('/.well-known/agent.json', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', '.well-known', 'agent.json')));
     app.use('/api/v1', createApi({ run, sso, machines }));
     // GET /release.json (ADR-016): the navbar's release watch polls it so open tabs learn of a new release (the 11-09
     // browser sweep found it answering 404 here).
