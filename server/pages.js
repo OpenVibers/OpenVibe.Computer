@@ -3,7 +3,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { esc } = require('./html');
 const { send } = require('./layout');
-const { priceText, kinds, templates, priceLine } = require('./product');
+const { priceText, kinds, templates, priceLine, cloudNow } = require('./product');
 const { hourWords } = require('./prices');
 
 const fs = require('fs');
@@ -32,6 +32,18 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     const whereSelect = (k, mine, hour, chosen = '') => `<fieldset class="pick"><legend>Where it runs</legend>${pickRow('where', 'openvibe', 'OpenVibe\'s machines', hour == null ? 'priced by the hour' : (config && config.charging) ? `${hourWords(hour)} an hour` : `free today, ${hourWords(hour)} an hour later`, { checked: !hostsOf(mine).some((x) => x.online && x.id === chosen) })}${hostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, x.online ? 'free' : 'free · offline', { checked: x.online && x.id === chosen, disabled: !x.online })).join('')}${notHostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, 'does not run computers yet', { disabled: true })).join('')}${notHostsOf(mine).length ? `<p class="fine-print pick-why">A machine of yours runs computers once its Link is installed as a desk host (Linux). <a href="${DESK_HOST_DOC}">How to set it up</a></p>` : ''}</fieldset>`;
     const card = (k, where = '') => `<article class="kind-card kind-card--ready"><span class="eyebrow">${esc(k.badge)}</span><h3>${esc(k.name)}</h3><p>${esc(k.for)}</p><p class="runs">Runs on ${esc(k.runs)}</p><form method="post" action="/start"><input type="hidden" name="kind" value="${esc(k.id)}"><fieldset class="pick pick--chips"><legend>Start from template</legend>${pickRow('template', 'browser', 'Browser', '', { checked: true })}${pickRow('template', 'throwaway', 'Throwaway', '')}${pickRow('template', 'kept-browser', 'Kept browser', 'not available on this machine', { disabled: true })}</fieldset>${where}<button class="button-primary" type="submit">Start a ${esc(k.name.toLowerCase())}</button></form></article>`;
     const soon = (k) => `<li class="kind-soon"><b>${esc(k.name)}</b><span>${esc(k.for)}</span><small>${esc(k.runs.replace(/\.$/, ''))}</small></li>`;
+    const machineLabel = (id, mine) => {
+        if (!id) return '';
+        const m = (mine || []).find((x) => x && x.id === id);
+        if (m && m.name) return m.name;
+        const raw = String(id);
+        return raw.startsWith('dev_') ? `Link machine …${raw.slice(-4).toUpperCase()}` : raw;
+    };
+    const whenText = (v) => {
+        if (!v) return '';
+        const d = new Date(v);
+        return Number.isNaN(d.getTime()) ? '' : `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+    };
     r.get('/', async (req, res) => {
         const viewer = viewerOf(req); let sessions = []; let mine = null;
         if (viewer.kind === 'user') {
@@ -45,11 +57,21 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         const hour = prices ? await prices.hourNano() : null;
         // A computer is told apart by where it runs and how long it has been used, never by its raw ses_ id (12-16, UI note
         // #1477; the id stays on the computer's own page): "on node-01 · 12 min used · …X7K2".
-        const rowDetail = (s) => [s.placement && s.placement.machine ? `on ${s.placement.machine}` : (s.state === 'ended' ? '' : 'Run is choosing a machine'),
-            s.usage && s.usage.desk_seconds ? `${Math.max(1, Math.round(s.usage.desk_seconds / 60))} min used` : '',
-            `…${String(s.id || '').slice(-4).toUpperCase()}`].filter(Boolean).join(' · ');
-        const computerRows = sessions.map((s) => `<li><a href="/computers/${encodeURIComponent(s.id)}"><strong>${esc(s.kind === 'browser' ? 'Browser computer' : s.kind)}</strong></a><span class="status">${esc(s.state)}</span><span class="muted">${esc(rowDetail(s))}</span><a href="/computers/${encodeURIComponent(s.id)}">Open</a>${s.state !== 'ended' ? `<form method="post" action="/computers/${encodeURIComponent(s.id)}/stop"><button class="button-quiet">Stop</button></form>` : ''}</li>`).join('');
-        const body = `<section class="hero"><div><span class="eyebrow">YOUR COMPUTER, WHEREVER YOU ARE</span><h1>A computer for you, your AI, or both.</h1><p>Start a browser desk on OpenVibe Run. Choose where it runs, keep control close, and bring your own Link machine for free use.</p><a class="button-primary" href="#start">Start a computer</a> <a class="button-secondary" href="/templates">Explore templates</a></div></section>
+        const rowDetail = (s) => {
+            const start = whenText(s.started_at || s.start_time || s.created_at);
+            const end = whenText(s.ended_at || s.end_time || s.finished_at || s.stopped_at);
+            return [s.placement && s.placement.machine ? `on ${machineLabel(s.placement.machine, mine)}` : (s.state === 'ended' ? '' : 'Run is choosing a machine'),
+                s.usage && s.usage.desk_seconds ? `${Math.max(1, Math.round(s.usage.desk_seconds / 60))} min used` : '',
+                s.state === 'ended' && start ? `started ${start}` : '',
+                s.state === 'ended' && end ? `ended ${end}` : '',
+                `…${String(s.id || '').slice(-4).toUpperCase()}`].filter(Boolean).join(' · ');
+        };
+        const computerRows = sessions.map((s) => {
+            const ended = s.state === 'ended';
+            const name = `<strong>${esc(s.kind === 'browser' ? 'Browser computer' : s.kind)}</strong>`;
+            return `<li>${ended ? name : `<a href="/computers/${encodeURIComponent(s.id)}">${name}</a>`}<span class="status is-${esc(s.state)}">${esc(s.state)}</span><span class="muted">${esc(rowDetail(s))}</span>${ended ? '' : `<a href="/computers/${encodeURIComponent(s.id)}">Open</a><form method="post" action="/computers/${encodeURIComponent(s.id)}/stop"><button class="button-quiet">Stop</button></form>`}</li>`;
+        }).join('');
+        const body = `<section class="hero"><div><span class="eyebrow">YOUR COMPUTER, WHEREVER YOU ARE</span><h1>Start a remote desktop in your browser for yourself or an AI, on your own computer or an OpenVibe machine.</h1><p>Choose where it runs, keep control close, and bring your own Link machine for free use.</p><a class="button-primary" href="#start">Start a computer</a> <a class="button-secondary" href="/templates">Explore templates</a></div></section>
         <section id="start"><div class="section-heading"><div><span class="eyebrow">PICK A COMPUTER</span><h2>Start a computer</h2></div><p>Each session runs where its kind is supported. Run chooses placement and enforces budgets.</p></div><p class="price-line">${esc(priceLine(config, hour))} <a href="/pricing">Pricing</a></p><div class="kind-grid">${kinds(config, hour).filter((k) => k.available).map((k) => card(k, whereSelect(k, mine, hour, String(req.query.where || '').slice(0, 64)))).join('')}</div>
         <h3 class="soon-h">Coming as Run adds them <span class="muted">${kinds(config, hour).filter((k) => !k.available).length}</span></h3><ul class="kind-soon-grid">${kinds(config).filter((k) => !k.available).map(soon).join('')}</ul></section>
         ${viewer.kind === 'user' ? `<section class="your-computers"><div class="section-heading"><div><span class="eyebrow">YOUR WORKSPACE</span><h2>Your computers</h2></div><a href="/api/v1/computers">Open API</a></div>${computerRows ? `<ul class="computer-list">${computerRows}</ul>` : '<p>No running or recent computers yet. Start a browser computer to see it here.</p>'}</section>` : `<section class="sign-in-callout"><h2>Keep your computers close</h2><p>Sign in to open, stop and manage your sessions.</p><a class="button-secondary" href="/auth/login?next=%2F">Sign in with OpenVibe</a></section>`}`;
@@ -98,7 +120,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
             const [control, timeline, snapshot] = await Promise.all([run.control(tokenOf(req), session.id), run.timeline(tokenOf(req), session.id), run.snapshot(tokenOf(req), session.id)]);
             const holder = control.lease?.holder;
             const actions = (timeline.actions || []).map((a) => `<li><strong>${esc(a.action || a.kind)}</strong><span>${esc(a.actor.kind)} · ${esc(a.result)}${a.code ? ` · ${esc(a.code)}` : ''}</span><time>${esc(a.at)}</time></li>`).join('');
-            const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine || 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p></section>
+            const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine ? machineLabel(session.placement.machine, null) : 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p></section>
             <section class="screen-panel">${screenOf(session)}<div class="mode-panel"><span class="eyebrow">WHO HOLDS THE CONTROLS</span><h2>${holder ? `${esc(holder.kind)} · ${esc(holder.subject || 'nobody')}` : 'Controls are free'}</h2><p class="fine-print">Lease ${esc(control.lease?.seq || 1)} · ${control.lease?.expires_ms ? `expires ${esc(new Date(control.lease.expires_ms).toISOString())}` : 'no expiry'}</p><form method="post" action="/computers/${encodeURIComponent(session.id)}/handoff"><button class="button-primary" ${session.state === 'ended' ? 'disabled' : ''}>Take over</button></form></div></section><section class="timeline"><span class="eyebrow">ACTIVITY</span><h2>Action timeline</h2><ol class="computer-list" data-live-timeline ${actions ? '' : 'hidden'}>${actions}</ol><p data-live-timeline-empty ${actions ? 'hidden' : ''}>No commands recorded yet.</p><p class="fine-print">${esc(snapshot.message || 'Snapshots are not available on this machine.')}</p></section>`;
             send(res, { title: 'Your browser computer', body, viewer, config, path: req.path });
         } catch (e) { send(res, { title: 'Computer unavailable', body: `<section class="page-intro"><h1>Computer unavailable</h1><p>${esc(e.message)}</p><a href="/">Back to your computers</a></section>`, viewer, config, path: req.path }, e.status || 503); }
@@ -109,7 +131,12 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         try { await run.take(tokenOf(req), req.params.id); res.redirect(303, `/computers/${encodeURIComponent(req.params.id)}`); }
         catch (e) { send(res, { title: 'Could not take over', body: `<h1>Could not take over</h1><p>${esc(e.message)}</p>`, viewer, config }, e.status || 503); }
     });
-    r.get('/templates', (_req, res) => send(res, { title: 'Computer templates', body: `<section class="page-intro"><span class="eyebrow">START A BROWSER COMPUTER</span><h1>Templates</h1><p>Templates describe where a computer runs and which file profile it starts with; sign in first if you have no machine yet.</p></section><div class="template-grid">${templates.map((t) => `<article class="template-card"><span class="template-mark">${esc(t.mark)}</span><h2>${esc(t.name)}</h2><p>${esc(t.text)}</p>${t.available ? `<form method="post" action="/start"><input type="hidden" name="kind" value="browser"><input type="hidden" name="template" value="${esc(t.id)}"><button class="button-primary">Start ${esc(t.name)}</button></form>` : '<span class="availability">Not available for this account on this machine. Check Pricing for included and hosted machines.</span>'}</article>`).join('')}</div>`, viewer: viewerOf(_req), config, path: '/templates' }));
+    r.get('/templates', async (req, res) => {
+        const hour = prices ? await prices.hourNano() : null;
+        const rate = `Hosted rate on OpenVibe's machines: ${cloudNow(hour, config)}.`;
+        const cards = templates.map((t) => `<article class="template-card"><span class="template-mark">${esc(t.mark)}</span><h2>${esc(t.name)}</h2><p>${esc(t.text)}</p><p class="runs">Runs on ${esc(t.placement || 'OpenVibe workers.')}</p><p class="fine-print">${esc(t.retention || '')}</p><p class="fine-print">${esc(rate)}</p>${t.available ? `<form method="post" action="/start"><input type="hidden" name="kind" value="browser"><input type="hidden" name="template" value="${esc(t.id)}"><button class="button-primary">Start ${esc(t.name)}</button></form>` : `<span class="availability">Not available for this account on this machine. ${esc(t.eligibility || '')} <a href="/pricing">Eligibility and Pricing</a></span>`}</article>`).join('');
+        send(res, { title: 'Computer templates', body: `<section class="page-intro"><span class="eyebrow">START A BROWSER COMPUTER</span><h1>Templates</h1><p>Templates describe where a computer runs and which file profile it starts with; sign in first if you have no machine yet.</p></section><div class="template-grid">${cards}</div>`, viewer: viewerOf(req), config, path: '/templates' });
+    });
     r.get('/pricing', async (req, res) => {
         const hour = prices ? await prices.hourNano() : null;
         send(res, { title: 'Pricing', body: `<section class="page-intro"><span class="eyebrow">CLEAR BEFORE YOU START</span><h1>Pricing</h1><p>${esc(priceLine(config, hour))}</p></section><div class="price-grid"><article><h2>Your Link machines</h2><p>Free, with no time limit.</p></article><article><h2>OpenVibe's machines</h2><p>${esc(priceText(hour, config))}.</p></article><article><h2>Your price stays</h2><p>The price when you joined is the most you will pay; a lower price reaches everyone.</p></article></div><p class="fine-print">The price comes from OpenVibe's public price list, <a href="https://billing.openvibe.network/prices">billing.openvibe.network/prices</a>. What we make goes back into OpenVibe.</p>`, viewer: viewerOf(req), config, path: '/pricing' });

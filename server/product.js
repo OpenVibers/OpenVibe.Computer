@@ -21,9 +21,9 @@ function kinds(config, hourNano = null) {
     ];
 }
 const templates = [
-    { mark: '01', id: 'browser', name: 'Browser', text: 'A new browser desk for this session.', available: true },
-    { mark: '02', id: 'kept-browser', name: 'Kept browser', text: 'Reuse a saved browser profile between sessions.', available: false },
-    { mark: '03', id: 'throwaway', name: 'Throwaway', text: 'A fresh browser desk that ends with this session.', available: true },
+    { mark: '01', id: 'browser', name: 'Browser', text: 'A new browser desk for this session.', placement: 'OpenVibe workers or your Link machines.', retention: 'Profile: not kept — a fresh profile starts each session and is discarded when it ends.', available: true },
+    { mark: '02', id: 'kept-browser', name: 'Kept browser', text: 'Reuse a saved browser profile between sessions.', placement: 'OpenVibe workers or your Link machines.', retention: 'Profile: kept between sessions, encrypted at rest.', eligibility: 'Needs an account or machine that supports saved profiles; check Pricing for included and hosted machines.', available: false },
+    { mark: '03', id: 'throwaway', name: 'Throwaway', text: 'A fresh browser desk that ends with this session.', placement: 'OpenVibe workers.', retention: 'Profile: discarded when the session ends; nothing is saved.', available: true },
 ];
 /** The whole price in one sentence, before Start (12-08 walk: "per minute at a price shown before…" showed no price). */
 function priceLine(config, hourNano = null) {
@@ -33,4 +33,4 @@ function priceLine(config, hourNano = null) {
     if (hourNano != null && !charging) return `Free on your own Link machines, with no time limit. On OpenVibe's machines: free today; ${cloudText(hourNano)} once paying opens with OpenVibe credits.`;
     return `Free on your own Link machines, with no time limit. On OpenVibe's machines: ${cloudText(hourNano)}.`;
 }
-module.exports = { kinds, templates, freeText, priceText, priceLine, cloudText };
+module.exports = { kinds, templates, freeText, priceText, priceLine, cloudText, cloudNow };

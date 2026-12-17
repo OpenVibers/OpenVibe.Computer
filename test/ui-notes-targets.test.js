@@ -8,3 +8,9 @@ assert.match(css, /\.status\{color:var\(--success-text,var\(--good\)\)!important
 assert.match(css, /@media \(pointer: coarse\)\{\.resource-links a\{display:inline-flex;align-items:center;min-height:44px\}\}/, 'docs resource links are 44 px tall on touch');
 assert.match(pages, /<p class="resource-links"><a href="\/openapi\.json">OpenAPI 3\.1<\/a> · <a href="\/\.well-known\/agent\.json">Agent descriptor<\/a><\/p>/);
 console.log('ui-notes-targets: Computer status ink and docs resource row are fixed');
+const pagesHtml = require('fs').readFileSync(require('path').join(__dirname, '..', 'server', 'pages.js'), 'utf8');
+assert.match(css, /\.status\.is-ended\{color:var\(--text-secondary,var\(--muted\)\)!important\}/, 'ended status is readable in both themes');
+assert.match(css, /\.kind-grid:has\(\.kind-card--ready:only-child\)\{grid-template-columns:minmax\(0,1fr\)\}/, 'the Quick tasks form fills the Start section');
+assert.ok(pagesHtml.includes('Start a remote desktop in your browser for yourself or an AI, on your own computer or an OpenVibe machine.'), 'homepage opens with the action');
+assert.ok(pagesHtml.includes('Hosted rate on OpenVibe\'s machines:') && pagesHtml.includes('Profile: not kept'), 'templates show placement, hosted rate and profile retention');
+assert.ok(pagesHtml.includes('href="/pricing">Eligibility and Pricing'), 'blocked templates link eligibility');
