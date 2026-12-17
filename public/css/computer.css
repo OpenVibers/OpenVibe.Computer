@@ -45,7 +45,7 @@ button[disabled][title]{cursor:not-allowed;opacity:.6}
 .pick--chips{display:flex;flex-wrap:wrap;gap:6px}.pick--chips legend{width:100%}
 .pick-row{position:relative;display:block;min-width:0;cursor:pointer}
 .pick-in{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
-.pick-body{display:flex;flex-direction:column;justify-content:center;gap:1px;min-height:44px;box-sizing:border-box;padding:8px 14px 8px 40px;border:1px solid var(--line);border-radius:12px;background:var(--panel);position:relative;transition:border-color .15s ease,background-color .15s ease}
+.pick-body{display:flex;flex-direction:column;justify-content:center;gap:1px;min-height:44px;box-sizing:border-box;padding:8px 14px 8px 40px;border:1px solid color-mix(in srgb,var(--muted) 45%,transparent);border-radius:12px;background:var(--panel);position:relative;transition:border-color .15s ease,background-color .15s ease}
 .pick-body::before{content:"";position:absolute;left:14px;top:50%;width:16px;height:16px;margin-top:-8px;border-radius:50%;border:2px solid var(--muted);box-sizing:border-box;transition:border-width .15s ease,border-color .15s ease}
 .pick-body b{font-weight:600;overflow-wrap:anywhere}.pick-body small{color:var(--muted);font-size:.82rem;font-weight:400;overflow-wrap:anywhere}
 .pick--chips .pick-body{padding:8px 14px 8px 36px;border-radius:999px}.pick--chips .pick-body::before{left:12px}
