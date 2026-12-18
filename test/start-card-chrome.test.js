@@ -14,8 +14,8 @@ const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'compute
 // The card as the home page draws it for a signed-in person with two machines (long option words on purpose).
 const card = `<article class="kind-card kind-card--ready"><span class="eyebrow">QUICK TASKS</span><h3>Browser</h3><p>A private browser for a task.</p>
 <form method="post" action="/start"><input type="hidden" name="kind" value="browser">
-<fieldset class="pick pick--chips"><legend>Start from template</legend><label class="pick-row"><input class="pick-in" type="radio" name="template" value="browser" checked><span class="pick-body"><b>Browser</b></span></label><label class="pick-row"><input class="pick-in" type="radio" name="template" value="throwaway"><span class="pick-body"><b>Throwaway</b></span></label><label class="pick-row is-off"><input class="pick-in" type="radio" name="template" value="kept-browser" disabled><span class="pick-body"><b>Kept browser</b><small>not available on this machine</small></span></label></fieldset>
-<fieldset class="pick"><legend>Where it runs</legend><label class="pick-row"><input class="pick-in" type="radio" name="where" value="openvibe" checked><span class="pick-body"><b>OpenVibe's machines</b><small>free today, 10¢ an hour later</small></span></label><label class="pick-row"><input class="pick-in" type="radio" name="where" value="dev_1"><span class="pick-body"><b>The studio workstation upstairs</b><small>free</small></span></label></fieldset>
+<fieldset class="pick pick--chips"><legend>Start from template</legend><label class="pick-row"><input class="pick-in" type="radio" name="template" value="browser" checked><span class="pick-body"><b>Browser</b></span></label><label class="pick-row"><input class="pick-in" type="radio" name="template" value="throwaway"><span class="pick-body"><b>Throwaway</b></span></label><label class="pick-row is-off"><input class="pick-in" type="radio" name="template" value="kept-browser" disabled><span class="pick-body"><b>Kept browser</b><small>not available yet</small></span></label></fieldset>
+<fieldset class="pick"><legend>Where it runs</legend><label class="pick-row"><input class="pick-in" type="radio" name="where" value="openvibe" required><span class="pick-body"><b>OpenVibe's machines</b><small>free today, 10¢ an hour later</small></span></label><label class="pick-row"><input class="pick-in" type="radio" name="where" value="dev_1"><span class="pick-body"><b>The studio workstation upstairs</b><small>free</small></span></label></fieldset>
 <button class="button-primary" type="submit">Start a browser</button></form></article>`;
 const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>t</title><link rel="stylesheet" href="/c.css"></head>
 <body><main class="computer-page"><section id="start"><div class="kind-grid">${card}</div></section></main></body></html>`;
@@ -43,9 +43,11 @@ const server = http.createServer((req, res) => {
         assert.equal(m.selects, 0, 'no native select');
         assert.deepEqual(m.cut, [], 'every choice shows whole');
         assert.ok(m.rows.every((hgt) => hgt >= 44), `every choice is a 44 px target (${m.rows.map(Math.round)})`);
+        assert.equal(await p.evaluate(`document.querySelector('.kind-card form').checkValidity()`), false, 'an unselected machine blocks submission');
         // A tap on a row picks it.
         await p.evaluate(`document.querySelector('input[name=where][value=dev_1]').closest('label').click()`);
         assert.equal(await p.evaluate(`document.querySelector('input[name=where]:checked').value`), 'dev_1', 'a tap on the row picks it');
+        assert.equal(await p.evaluate(`document.querySelector('.kind-card form').checkValidity()`), true, 'an explicit host choice permits submission');
         assert.ok(m.doc <= 320, `no sideways scroll at 320 px (page ${m.doc} px)`);
         for (const [name, left, right] of m.fields) assert.ok(left >= m.card[0] - 1 && right <= m.card[1] + 1, `${name} sits inside its card (${Math.round(left)}-${Math.round(right)} in ${Math.round(m.card[0])}-${Math.round(m.card[1])})`);
         console.log('start-card-chrome: at 320 px every field sits inside the start card and the page does not scroll sideways');

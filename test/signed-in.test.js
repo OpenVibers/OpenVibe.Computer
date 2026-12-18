@@ -27,7 +27,7 @@ test('a signed-in person sees their computers and can start one; a guest and an 
     t.after(() => server.close());
     const base = `http://127.0.0.1:${server.address().port}`, mine = token();
     const get = (path, tok) => fetch(base + path, { redirect: 'manual', headers: tok ? { cookie: `ov_token=${tok}` } : {} });
-    const start = (tok) => fetch(`${base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', ...(tok ? { cookie: `ov_token=${tok}` } : {}) }, body: 'kind=browser&template=throwaway' });
+    const start = (tok) => fetch(`${base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', ...(tok ? { cookie: `ov_token=${tok}` } : {}) }, body: 'kind=browser&template=throwaway&where=openvibe' });
 
     const home = await get('/', mine), html = await home.text();
     assert.match(html, /Your computers/);
