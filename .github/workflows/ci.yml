@@ -20,4 +20,4 @@ jobs:
         run: find server test -name '*.js' -print0 | xargs -0 -n1 node --check
       - run: npm test
   security:
-    uses: OpenVibers/OpenVibe.Shared/.github/workflows/security.yml@44bd0490abf91b942cc4ddf02099cb3afb3bf356
+    uses: OpenVibers/OpenVibe.Shared/.github/workflows/security.yml@7c966dc32fe1177520c6f495839c481c11ca3c8d
