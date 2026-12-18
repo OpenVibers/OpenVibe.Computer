@@ -20,9 +20,9 @@ function token(over = {}) {
 test('a signed-in person sees their computers and can start one; a guest and an old token cannot', async (t) => {
     const config = { port: 0, host: '127.0.0.1', baseUrl: 'http://computer.test', networkUrl: ISSUER, runUrl: 'https://openvibe.run', browserFreeMinutes: null, desktopFreeMinutes: null, pricePerMinute: null };
     const started = [];
-    const run = { list: async () => ({ sessions: [{ id: 'ses_a', kind: 'browser', state: 'running' }, { id: 'ses_01M9QZK7X2', kind: 'browser', state: 'running', placement: { machine: 'node-01' }, usage: { desk_seconds: 720 } }] }), create: async (tok, body) => { started.push([tok, body.template]); return { id: 'ses_new' }; } };
+    const run = { list: async () => ({ sessions: [{ id: 'ses_a', kind: 'browser', state: 'running' }, { id: 'ses_01M9QZK7X2', kind: 'browser', state: 'running', placement: { machine: 'node-01' }, usage: { desk_seconds: 720 } }, { id: 'ses_ended', kind: 'browser', state: 'ended', placement: { machine: 'dev_01M78BBJ86ABCD' }, started_at: '2026-12-16T10:00:00Z', ended_at: '2026-12-16T10:30:00Z' }] }), create: async (tok, body) => { started.push([tok, body.template]); return { id: 'ses_new' }; } };
     const sso = createSsoClient({ site: 'computer', baseUrl: config.baseUrl, clientId: 'computer', clientSecret: 'x', networkUrl: ISSUER, publicKey: publicKey.export({ type: 'spki', format: 'pem' }), secureCookies: false });
-    const server = http.createServer(createApp({ config, sso, run, machines: { list: async () => ({ machines: [] }) } }).app);
+    const server = http.createServer(createApp({ config, sso, run, machines: { list: async () => ({ machines: [{ id: 'dev_01M78BBJ86ABCD', name: 'Studio PC', online: true, roles: ['desks.host'] }] }) } }).app);
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     t.after(() => server.close());
     const base = `http://127.0.0.1:${server.address().port}`, mine = token();
@@ -36,6 +36,10 @@ test('a signed-in person sees their computers and can start one; a guest and an 
     const rows = (/<ul class="computer-list">([\s\S]*?)<\/ul>/.exec(html) || [])[1] || '';
     assert.doesNotMatch(rows.replace(/<[^>]+>/g, ' '), /ses_/, 'no raw ids in the rows\' text');
     assert.match(rows, /on node-01 · 12 min used · …K7X2/);
+    assert.match(rows, /on Studio PC · started 2026-12-16 10:00 UTC · ended 2026-12-16 10:30 UTC/, 'ended rows show the machine name and start/end time');
+    assert.doesNotMatch(rows, /dev_01M78BBJ86/, 'no raw device id in the host line');
+    const endedRow = rows.split('<li>').find((x) => x.includes('status is-ended')) || '';
+    assert.ok(endedRow && !/href="\/computers\/ses_ended"/.test(endedRow), 'ended rows do not link to an unavailable computer page');
     assert.doesNotMatch(html, /sign-in-callout/);
     assert.match(home.headers.get('cache-control'), /private/, 'a person\'s page is kept nowhere');
     const r = await start(mine);
