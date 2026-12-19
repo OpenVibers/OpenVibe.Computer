@@ -22,6 +22,7 @@ const sso = {
 };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 let gets = 0;
+let currentControl = { lease: null };
 const sent = [];
 const run = {
     list: async () => ({ sessions: [] }),
@@ -29,8 +30,8 @@ const run = {
     get: async (_t, id) => (++gets === 1
         ? { id, kind: 'browser', state: 'starting', usage: { desk_seconds: 0 } }
         : { id, kind: 'browser', state: 'running', usage: { desk_seconds: 42 }, placement: { machine: 'dev_node' } }),
-    control: async () => ({ lease: null }),
-    timeline: async () => ({ actions: sent.map((c, i) => ({ kind: c.kind, action: c.value.action, actor: { kind: 'person' }, result: 'ack', at: `2026-12-13T10:08:4${i}Z` })) }),
+    control: async () => currentControl,
+    timeline: async () => ({ actions: sent.map((c, i) => ({ kind: c.kind, action: c.value.action, actor: c.actor || { kind: 'person' }, result: 'ack', at: `2026-12-13T10:08:4${i}Z` })) }),
     snapshot: async () => ({ message: 'Snapshots are not available on this machine.' }),
     still: async () => ({ type: 'image/png', bytes: PNG }),
     command: async (_t, _id, c) => { sent.push(c); return { result: 'ack' }; },
@@ -64,6 +65,18 @@ const until = async (p, expr, ms) => {
             'the command shows in the activity list without a reload');
         assert.equal(await p.evaluate(`document.querySelector('[data-live-timeline-empty]').hidden`), true);
         assert.deepEqual(sent.map((c) => [c.kind, c.value.action, c.value.url]), [['browser', 'open', 'https://example.org']]);
+        // No clicks, no state change. Another controller takes the lease and works in the same session.
+        currentControl = { lease: { seq: 7, holder: { kind: 'ai', subject: 'svc:actor' }, expires_ms: Date.now() + 60000 } };
+        sent.push({ kind: 'browser', value: { action: 'back' }, actor: { kind: 'ai', subject: 'svc:actor' } });
+        const hasActor = `(() => {const h=document.querySelector('[data-control-holder]');return h.textContent === 'AI · svc:actor' && /^agent-[0-3]$/.test(h.dataset.tone) && getComputedStyle(h,'::before').display === 'inline-block' && document.querySelector('[data-live-timeline]').textContent.includes('backai · ack')})()`;
+        assert.ok(await until(p, hasActor, 10000), '390: unseen agent activity and holder update without a local action');
+        assert.equal(await p.evaluate('window.innerWidth'), 390);
+        const desktop = await h.openPage(browser, await browser.newContext(), { width: 1280, height: 900 });
+        await desktop.goto(`http://127.0.0.1:${server.address().port}/computers/ses_live`, { maxMs: 8000 });
+        assert.ok(await desktop.evaluate(hasActor), '1280: first render shows latest controller and activity');
+        currentControl = { lease: { seq: 8, holder: { kind: 'nobody', subject: null } } };
+        assert.ok(await until(desktop, `document.querySelector('[data-control-holder]').textContent === 'Controls are free'`, 10000), 'handoff clears the previous name without reload');
+        assert.equal(await desktop.evaluate('window.innerWidth'), 1280);
         console.log('live-header-chrome: the header, seconds used and activity list follow Run without a reload');
     } finally {
         await browser.close();

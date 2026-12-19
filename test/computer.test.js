@@ -271,3 +271,43 @@ test('a missing page: a browser gets the not-found card in the Computer page, ot
     assert.equal(v1.status, 404);
     assert.match(v1.headers.get('content-type') || '', /json/, 'an API path stays JSON');
 });
+
+test('only the owner timeline can include the live holder; no roster or pending requests leak', async (t) => {
+    const calls = [];
+    const run = {
+        timeline: async (token, id) => {
+            calls.push(['timeline', token, id]);
+            if (token !== 'owner') throw Object.assign(new Error('Not found'), { status: 404 });
+            return { actions: [], next_cursor: null };
+        },
+        control: async (token, id) => {
+            calls.push(['control', token, id]);
+            return { lease: { seq: 4, holder: { kind: 'ai', subject: 'svc:actor' }, watchers: ['never-public'] } };
+        },
+    };
+    const s = await serve({ run }); t.after(s.close);
+    const path = s.base + '/api/v1/computers/ses_a/timeline';
+    for (const [token, status] of [[null, 401], ['guest', 404]]) {
+        const r = await fetch(path + '?control=1', { headers: token ? { authorization: 'Bearer ' + token } : {} });
+        assert.equal(r.status, status);
+        assert.equal(r.headers.get('cache-control'), 'private, no-store');
+    }
+    const headers = { authorization: 'Bearer owner' };
+    assert.deepEqual(await (await fetch(path, { headers })).json(), { actions: [], next_cursor: null });
+    const r = await fetch(path + '?control=1', { headers }); assert.equal(r.status, 200);
+    const { controller } = await r.json();
+    assert.equal(controller.label, 'AI · svc:actor');
+    assert.match(controller.tone, /^agent-[0-3]$/);
+    assert.deepEqual(Object.keys(controller).sort(), ['detail', 'expires_ms', 'label', 'tone']);
+    assert.deepEqual(calls, [['timeline','guest','ses_a'], ['timeline','owner','ses_a'], ['timeline','owner','ses_a'], ['control','owner','ses_a']]);
+});
+
+test('presence never labels an expired, unknown, or missing controller as active or free', () => {
+    const { controlDisplay } = require('../server/control-display');
+    const actor = { kind: 'ai', subject: 'svc:actor' };
+    for (const lease of [null, {}, { holder: { kind: 'unknown' } },
+        { holder: actor, expires_ms: Date.now() - 1 }, { holder: actor, expires_ms: 'invalid' }]) {
+        assert.equal(controlDisplay(lease), null);
+    }
+    assert.equal(controlDisplay({ holder: { kind: 'nobody' } }).label, 'Controls are free');
+});
