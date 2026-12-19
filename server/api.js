@@ -1,4 +1,5 @@
 'use strict';
+const { controlDisplay } = require('./control-display');
 const express = require('express');
 
 function createApi({ run, sso, machines = null }) {
@@ -40,7 +41,15 @@ function createApi({ run, sso, machines = null }) {
     r.get('/computers/:id', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.get(t, req.params.id)); }));
     r.post('/computers/:id/stop', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.stop(t, req.params.id)); }));
     // The session page's activity list, kept current by its screen script (12-13: it was drawn once, at load).
-    r.get('/computers/:id/timeline', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.timeline(t, req.params.id)); }));
+    r.get('/computers/:id/timeline', wrap(async (req, res) => {
+        res.set('Cache-Control', 'private, no-store');
+        const t = token(req, res); if (!t) return;
+        // Timeline is owner-only at Run. Do not look up the (guest-readable) lease until it succeeds.
+        const log = await run.timeline(t, req.params.id);
+        if (req.query.control !== '1') return res.json(log);
+        const control = await run.control(t, req.params.id);
+        res.json({ ...log, controller: controlDisplay(control.lease) });
+    }));
     // The live screen (UI note #653): the desk's newest picture through the person's own token. Only a picture
     // passes, and nothing keeps it.
     const STILL_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);

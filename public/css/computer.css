@@ -71,3 +71,8 @@ html[data-ov-motion="off"] .pick-body,html[data-ov-motion="off"] .pick-body::bef
 @media (pointer: coarse){.resource-links a{display:inline-flex;align-items:center;min-height:44px}}
 
 @media(min-width:761px){.price-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* The lease names the controller; the swatch is supplemental, never the only cue. */
+[data-control-holder]{overflow-wrap:anywhere}
+[data-control-holder]:not([data-tone="idle"])::before{content:"";display:inline-block;width:.55em;height:.55em;margin-inline-end:.4em;border-radius:50%;background:var(--controller-color,currentColor);box-shadow:0 0 .4em var(--controller-color,currentColor)}
+[data-tone="person"]{--controller-color:var(--good)}[data-tone="agent-0"]{--controller-color:#7863d9}[data-tone="agent-1"]{--controller-color:#20939c}[data-tone="agent-2"]{--controller-color:#ca7640}[data-tone="agent-3"]{--controller-color:#b76198}

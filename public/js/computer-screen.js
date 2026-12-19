@@ -32,13 +32,33 @@
         if (machineWord && s.placement && s.placement.machine) machineWord.textContent = s.placement.machine;
     }
 
+    var holderWord = document.querySelector('[data-control-holder]');
+    var leaseDetail = document.querySelector('[data-control-detail]');
+    var loadingLog = false, logAgain = false, expiryTimer = 0;
+    function showHolder(controller) {
+        window.clearTimeout(expiryTimer);
+        if (!holderWord || !leaseDetail) return;
+        var expires = controller && Number(controller.expires_ms);
+        if (expires && expires <= Date.now()) controller = null;
+        holderWord.textContent = controller ? controller.label : 'Controller unavailable';
+        holderWord.dataset.tone = controller ? controller.tone : 'idle';
+        leaseDetail.textContent = controller ? controller.detail : '';
+        if (controller && expires) expiryTimer = window.setTimeout(function () { showHolder(null); }, Math.min(2147483647, expires - Date.now()));
+    }
+    if (holderWord && Number(holderWord.dataset.expires)) {
+        showHolder({ label: holderWord.textContent, tone: holderWord.dataset.tone,
+            detail: leaseDetail.textContent, expires_ms: Number(holderWord.dataset.expires) });
+    }
     function timeline() {
-        if (!timelineList) return;
-        fetch(api + '/timeline', { credentials: 'same-origin', headers: { accept: 'application/json' } })
-            .then(function (r) { return r.ok ? r.json() : null; })
+        if (!timelineList || document.hidden) return;
+        if (loadingLog) { logAgain = true; return; }
+        loadingLog = true;
+        fetch(api + '/timeline?control=1', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000), headers: { accept: 'application/json' } })
+            .then(function (r) { if (!r.ok) throw Error('Activity unavailable'); return r.json(); })
             .then(function (t) {
-                var actions = t && Array.isArray(t.actions) ? t.actions : null;
-                if (!actions) return;
+                var actions = Array.isArray(t.actions) ? t.actions : null;
+                if (!actions) throw Error('Activity unavailable');
+                showHolder(t.controller);
                 var items = actions.map(function (a) {
                     var li = document.createElement('li');
                     var what = document.createElement('strong');
@@ -52,10 +72,22 @@
                 });
                 timelineList.replaceChildren.apply(timelineList, items);
                 timelineList.hidden = !items.length;
-                if (timelineEmpty) timelineEmpty.hidden = !!items.length;
+                if (timelineEmpty) { timelineEmpty.hidden = !!items.length; timelineEmpty.textContent = 'No commands recorded yet.'; }
             })
-            .catch(function () {});
+            .catch(function () {
+                showHolder(null);
+                timelineList.replaceChildren();
+                timelineList.hidden = true;
+                if (timelineEmpty) { timelineEmpty.hidden = false; timelineEmpty.textContent = 'Activity unavailable.'; }
+            }).finally(function () {
+                loadingLog = false;
+                if (logAgain) { logAgain = false; timeline(); }
+            });
     }
+
+    // The agent works independently of the person at this page. Refresh even when the session state stays running.
+    setInterval(function () { if (state === 'running') timeline(); }, 5000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) timeline(); });
 
     function tell(text) { note.textContent = text; }
     function waiting(text) { img.hidden = true; wait.hidden = false; say.textContent = text; }
