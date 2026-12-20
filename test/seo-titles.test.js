@@ -15,7 +15,7 @@ const { page } = require('../server/layout');
 const HOME_DESC = 'A browser computer for you, your AI, or both: start a session on OpenVibe machines or your own Link machine; Run keeps budgets and placement.';
 const PAGE_DESCS = {
     '/templates': 'Computer templates: pick a browser template, review your machines and pricing, then start your computer.',
-    '/pricing': "Computer pricing: your Link machines host desks free, with no time limit; OpenVibe's machines are priced per hour from the public price list.",
+    '/pricing': "Computer pricing: your Link machines host desks free, with no time limit; OpenVibe's machines: priced by the hour (the price shows here before you start).",
     '/docs': 'Computer API docs: start, stop and hand off computer sessions with your OpenVibe token; Run owns budgets, placement and session state.',
     '/updates': 'What shipped on OpenVibe.Computer: browser sessions first; desktop, GPU and always-on sessions follow as placement arrives in Run.',
 };
@@ -56,7 +56,7 @@ const check = async (name, fn) => {
     });
 
     const run = { list: async () => ({ sessions: [] }), get: async () => ({}), stop: async () => ({}), take: async () => ({}) };
-    const { app } = createApp({ config, sso: fakeSso(), run });
+    const { app } = createApp({ config, sso: fakeSso(), run, prices: { hourNano: async () => null } });
     const server = http.createServer(app);
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     try {
@@ -79,6 +79,44 @@ const check = async (name, fn) => {
                 assert.strictEqual(metaOf(r.body, 'og:description'), desc);
                 assert.strictEqual(metaOf(r.body, 'twitter:description'), desc);
                 assert.ok(desc.length <= 160, `${path} description too long (${desc.length})`);
+            });
+        }
+
+        await check('JSON-LD keeps one stable WebSite description; each WebPage carries its own by canonical URL', async () => {
+            const parseLd = (html) => [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]));
+            for (const path of ['/', '/pricing', '/templates']) {
+                const r = await get(server, path);
+                const blocks = parseLd(r.body);
+                const site = blocks.find((b) => b['@type'] === 'WebSite');
+                const pageNode = blocks.find((b) => b['@type'] === 'WebPage');
+                assert.ok(site && pageNode, `${path}: WebSite and WebPage nodes present`);
+                assert.strictEqual(site['@id'], 'http://computer.test#site', `${path}: WebSite id`);
+                assert.strictEqual(site.description, HOME_DESC, `${path}: WebSite description is the stable site summary`);
+                assert.strictEqual(pageNode['@id'], `http://computer.test${path}#page`, `${path}: WebPage id`);
+                assert.strictEqual(pageNode.url, `http://computer.test${path.startsWith('/') && path.length > 1 ? path : '/'}`, `${path}: WebPage url is the canonical`);
+                assert.strictEqual(pageNode.description, metaOf(r.body, 'description'), `${path}: WebPage description matches the meta description`);
+                assert.strictEqual(pageNode.isPartOf['@id'], site['@id'], `${path}: WebPage is part of the WebSite`);
+            }
+        });
+
+        for (const [label, charging, hour, needle, absent] of [
+            ['charging off, rate known', false, 100000000, 'free today; 10¢ an hour, charged by the minute once paying opens', 'are priced per hour'],
+            ['charging on, rate known', true, 100000000, "OpenVibe's machines: 10¢ an hour, charged by the minute.", 'free today'],
+            ['charging on, rate unknown', true, null, 'priced by the hour (the price shows here before you start)', '10¢'],
+            ['charging off, rate unknown', false, null, 'priced by the hour (the price shows here before you start)', '10¢'],
+        ]) {
+            await check(`pricing description matches the body (${label})`, async () => {
+                const app2 = createApp({ config: { ...config, charging }, sso: fakeSso(), run, prices: { hourNano: async () => hour } }).app;
+                const srv2 = http.createServer(app2);
+                await new Promise((r) => srv2.listen(0, '127.0.0.1', r));
+                try {
+                    const { body } = await get(srv2, '/pricing');
+                    const desc = metaOf(body, 'description');
+                    assert.ok(desc.includes(needle), `description: ${desc}`);
+                    assert.ok(!desc.includes(absent), `description must not claim: ${absent} (${desc})`);
+                    assert.ok(desc.length <= 160, `description too long (${desc.length})`);
+                    assert.ok(body.includes(needle.replace(/OpenVibe's machines: /, '').replace(/\.$/, '')), 'body carries the same price claim');
+                } finally { srv2.close(); }
             });
         }
 

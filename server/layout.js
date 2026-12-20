@@ -23,7 +23,7 @@ function page({ title, body, viewer, config, path = '/', robots = 'index, follow
     const footer = { service: 'computer', variant: 'full', brandName: 'OpenVibe.Computer' };
     // Suffix-fit: the brand joins the title only when the whole fits 60.
     const fullTitle = `${title} · OpenVibe.Computer`;
-    return shell.page({ name: 'OpenVibe.Computer', lang: 'en', title: fullTitle.length <= 60 ? fullTitle : String(title), titleSuffix: '', siteName: 'OpenVibe.Computer', description, canonical: `${config.baseUrl}${path}`, robots, jsonLd: [seo.jsonLd.website({ name: 'OpenVibe.Computer', url: `${config.baseUrl}/`, description })], home: '/', navLinks: NAV, navbar: nav, footer,
+    return shell.page({ name: 'OpenVibe.Computer', lang: 'en', title: fullTitle.length <= 60 ? fullTitle : String(title), titleSuffix: '', siteName: 'OpenVibe.Computer', description, canonical: `${config.baseUrl}${path}`, robots, jsonLd: [seo.jsonLd.website({ name: 'OpenVibe.Computer', url: config.baseUrl, description: DESCRIPTION }), seo.jsonLd.webPage({ name: String(title), url: `${config.baseUrl}${path}`, description, siteUrl: config.baseUrl })], home: '/', navLinks: NAV, navbar: nav, footer,
         head: `<link rel="stylesheet" href="${serve.url('kit.css')}"><link rel="stylesheet" href="${CSS_URL}"><meta name="referrer" content="strict-origin-when-cross-origin">`,
         body: `<div id="navbar-mount"></div><main id="main" class="computer-page">${body}</main>` });
 }
