@@ -15,7 +15,7 @@ const agentCard = { ...legacy, ...agent.agentManifest(descriptor) };
 const configLib = require('./config');
 
 const SITE_NAME = 'OpenVibe.Computer';
-const SUMMARY = 'A computer for you, your AI, or both. Start a browser desk on OpenVibe Run; Run owns sessions, placement and budgets.';
+const SUMMARY = layout.DESCRIPTION;
 // The public pages, for /llms-full.txt: the same pages llms.txt and the sitemap list.
 const PUBLIC_PAGES = [
     { title: SITE_NAME, url: '/', text: SUMMARY },
@@ -58,7 +58,7 @@ function createApp(opts = {}) {
     app.get('/robots.txt', (_req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(seo.robotsTxt({ sitemaps: ['https://openvibe.computer/sitemap.xml'], disallow: ['/api/'] })));
     app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://openvibe.computer/</loc></url><url><loc>https://openvibe.computer/templates</loc></url><url><loc>https://openvibe.computer/pricing</loc></url><url><loc>https://openvibe.computer/docs</loc></url><url><loc>https://openvibe.computer/updates</loc></url></urlset>'));
     { const legal = require('openvibe-shared/legal'); app.get(legal.PATHS, legal.handler({ id: 'computer', service: 'computer', host: 'openvibe.computer', name: 'OpenVibe.Computer', profile: 'hosting' })); }
-    app.get('/llms.txt', (_req, res) => res.type('text/plain').send('# OpenVibe.Computer\n\nA computer for you, your AI, or both. Run owns sessions, placement and budgets.\n\n- [Templates](/templates)\n- [Pricing](/pricing)\n- [API docs](/docs)\n- [OpenAPI](/openapi.json)\n- [Agent descriptor](/.well-known/agent.json)\n- [Full text for language models](/llms-full.txt)\n'));
+    app.get('/llms.txt', (_req, res) => res.type('text/plain').send('# OpenVibe.Computer\n\n' + SUMMARY + '\n\n- [Templates](/templates)\n- [Pricing](/pricing)\n- [API docs](/docs)\n- [OpenAPI](/openapi.json)\n- [Agent descriptor](/.well-known/agent.json)\n- [Full text for language models](/llms-full.txt)\n'));
     // The same public pages with their text, for a model that wants the site in one read (llms-full.txt, llmstxt.org).
     app.get('/llms-full.txt', (_req, res) => res.type('text/plain').send(seo.llmsFull({
         site: SITE_NAME, summary: SUMMARY, base: 'https://openvibe.computer',
