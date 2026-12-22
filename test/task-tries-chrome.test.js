@@ -39,7 +39,7 @@ const run = {
     snapshot: async () => ({ message: 'Snapshots are not available on this machine.' }),
     still: async () => ({ type: 'image/png', bytes: PNG }),
 };
-const rows = `[...document.querySelectorAll('[data-tries-list] li')].map((li) => li.textContent)`;
+const rows = `[...document.querySelectorAll('.task-tries ol li')].map((li) => li.textContent)`;
 
 test('the tries at a task follow Run on an open page, and say so when they cannot', { skip: process.env.OV_SKIP_BROWSER === '1' || !h.findChrome() }, async () => {
     const { app } = createApp({ config, sso, run });
@@ -50,14 +50,14 @@ test('the tries at a task follow Run on an open page, and say so when they canno
     try {
         const p = await h.openPage(browser, await browser.newContext(), { width: 390, height: 844 });
         await p.goto(`http://127.0.0.1:${server.address().port}/computers/${ses(2)}`, { maxMs: 8000 });
-        assert.equal(await p.evaluate(`document.querySelector('[data-tries-heading]').textContent`), 'Try 2 of 2');
+        assert.equal(await p.evaluate(`document.querySelector('.task-tries h2').textContent`), 'Try 2 of 2');
         assert.deepEqual(await p.evaluate(rows), ['Try 1endedits machine went away', 'Try 2 · this onerunning']);
         moved = true;
         // The screen script finds this computer ended on its own next check and tells the tries; nothing is reloaded.
-        await h.eventually(async () => assert.equal(await p.evaluate(`document.querySelector('[data-tries-heading]').textContent`), 'Try 2 of 3'), { timeout: 10000, every: 100 });
+        await h.eventually(async () => assert.equal(await p.evaluate(`document.querySelector('.task-tries h2').textContent`), 'Try 2 of 3'), { timeout: 10000, every: 100 });
         assert.equal(await p.evaluate(`document.querySelector('[data-live-state]').textContent`), 'ended', 'the header and the tries agree');
         assert.deepEqual(await p.evaluate(rows), ['Try 1endedits machine went away', 'Try 2 · this oneendedstopped after no use', 'Try 3running']);
-        assert.equal(await p.evaluate(`document.querySelector('[data-tries-list] li:last-child a').getAttribute('href')`), `/computers/${ses(3)}`);
+        assert.equal(await p.evaluate(`document.querySelector('.task-tries ol li:last-child a').getAttribute('href')`), `/computers/${ses(3)}`);
         assert.equal(await p.evaluate(`document.querySelector('[data-tries-note]').hidden`), true);
         // When the tries cannot be read again, the list stays and says it may be out of date, never that it is current.
         listFails = true;
