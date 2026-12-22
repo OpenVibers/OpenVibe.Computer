@@ -15,7 +15,7 @@ const { page } = require('../server/layout');
 const HOME_DESC = 'A browser computer for you, your AI, or both: start a session on OpenVibe machines or your own Link machine; Run keeps budgets and placement.';
 const PAGE_DESCS = {
     '/templates': 'Computer templates: pick a browser template, review your machines and pricing, then start your computer.',
-    '/pricing': "Computer pricing: your Link machines host desks free, with no time limit; OpenVibe's machines: priced by the hour (the price shows here before you start).",
+    '/pricing': "Computer pricing: your Link machines host desks free, with no time limit; OpenVibe's machines: free today; priced by the hour once paying opens.",
     '/docs': 'Computer API docs: start, stop and hand off computer sessions with your OpenVibe token; Run owns budgets, placement and session state.',
     '/updates': 'What shipped on OpenVibe.Computer: browser sessions first; desktop, GPU and always-on sessions follow as placement arrives in Run.',
 };
@@ -99,23 +99,48 @@ const check = async (name, fn) => {
             }
         });
 
-        for (const [label, charging, hour, needle, absent] of [
-            ['charging off, rate known', false, 100000000, 'free today; 10¢ an hour, charged by the minute once paying opens', 'are priced per hour'],
-            ['charging on, rate known', true, 100000000, "OpenVibe's machines: 10¢ an hour, charged by the minute.", 'free today'],
-            ['charging on, rate unknown', true, null, 'priced by the hour (the price shows here before you start)', '10¢'],
-            ['charging off, rate unknown', false, null, 'priced by the hour (the price shows here before you start)', '10¢'],
-        ]) {
-            await check(`pricing description matches the body (${label})`, async () => {
-                const app2 = createApp({ config: { ...config, charging }, sso: fakeSso(), run, prices: { hourNano: async () => hour } }).app;
+        // Charging off says "free today" whether or not the later rate is known (review of 61bfcc0d: with no rate the
+        // search, social and JSON-LD text said the machines were priced by the hour). Each case is checked in the HTML
+        // body, its Markdown twin, the meta/OG/X descriptions, the JSON-LD WebPage and llms-full.txt.
+        const lead = "Computer pricing: your Link machines host desks free, with no time limit; OpenVibe's machines: ";
+        const cases = [
+            { label: 'charging off, rate unknown', charging: false, hour: null, desc: `${lead}free today; priced by the hour once paying opens.`, line: "On OpenVibe's machines: free today; priced by the hour once paying opens with OpenVibe credits.", card: 'Free today; priced by the hour once paying opens.' },
+            { label: 'charging off, rate zero', charging: false, hour: 0, desc: `${lead}free today.`, line: "On OpenVibe's machines: free today.", card: 'Free today.' },
+            { label: 'charging off, rate positive', charging: false, hour: 100000000, desc: `${lead}free today; 10¢ an hour, charged by the minute once paying opens.`, line: "On OpenVibe's machines: free today; 10¢ an hour, charged by the minute once paying opens with OpenVibe credits.", card: 'Free today; 10¢ an hour, charged by the minute once paying opens.' },
+            { label: 'charging off, long rate', charging: false, hour: 123450000000, desc: `${lead}free today, $123.45 an hour once paying opens.`, line: "On OpenVibe's machines: free today; $123.45 an hour, charged by the minute once paying opens with OpenVibe credits.", card: 'Free today; $123.45 an hour, charged by the minute once paying opens.' },
+            { label: 'charging on, rate unknown', charging: true, hour: null, desc: `${lead}priced by the hour (the price shows here before you start).`, line: "On OpenVibe's machines: priced by the hour (the price shows here before you start).", card: 'Priced by the hour (the price shows here before you start).' },
+            { label: 'charging on, rate zero', charging: true, hour: 0, desc: `${lead}free.`, line: "On OpenVibe's machines: free.", card: 'Free.' },
+            { label: 'charging on, rate positive', charging: true, hour: 100000000, desc: `${lead}10¢ an hour, charged by the minute.`, line: "On OpenVibe's machines: 10¢ an hour, charged by the minute.", card: '10¢ an hour, charged by the minute.' },
+        ];
+        const parseLd = (html) => [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]));
+        for (const c of cases) {
+            await check(`pricing says today's charge in HTML, Markdown and metadata (${c.label})`, async () => {
+                const app2 = createApp({ config: { ...config, charging: c.charging }, sso: fakeSso(), run, prices: { hourNano: async () => c.hour } }).app;
                 const srv2 = http.createServer(app2);
                 await new Promise((r) => srv2.listen(0, '127.0.0.1', r));
                 try {
                     const { body } = await get(srv2, '/pricing');
-                    const desc = metaOf(body, 'description');
-                    assert.ok(desc.includes(needle), `description: ${desc}`);
-                    assert.ok(!desc.includes(absent), `description must not claim: ${absent} (${desc})`);
-                    assert.ok(desc.length <= 160, `description too long (${desc.length})`);
-                    assert.ok(body.includes(needle.replace(/OpenVibe's machines: /, '').replace(/\.$/, '')), 'body carries the same price claim');
+                    const md = (await get(srv2, '/pricing.md')).body;
+                    const llms = (await get(srv2, '/llms-full.txt')).body;
+                    const html = decode(body);
+                    const pageNode = parseLd(body).find((b) => b['@type'] === 'WebPage');
+                    const meta = { description: metaOf(body, 'description'), og: metaOf(body, 'og:description'), x: metaOf(body, 'twitter:description'), jsonLd: pageNode && pageNode.description };
+                    for (const [where, text] of Object.entries(meta)) assert.strictEqual(text, c.desc, `${where}: ${text}`);
+                    assert.ok(c.desc.length <= 160, `description too long (${c.desc.length})`);
+                    assert.ok(html.includes(`<p>Free on your own Link machines, with no time limit. ${c.line}</p>`), `HTML intro: ${c.line}`);
+                    assert.ok(html.includes(`<h2>OpenVibe's machines</h2><p>${c.card}</p>`), `HTML card: ${c.card}`);
+                    assert.ok(md.includes(c.line), `Markdown intro: ${c.line}`);
+                    assert.ok(md.includes(`## OpenVibe's machines\n\n${c.card}`), `Markdown card: ${c.card}`);
+                    for (const [where, text] of [['description', c.desc], ['HTML', html], ['Markdown', md]]) {
+                        if (c.charging) assert.ok(!/free today/i.test(text), `${where} must not say free today while charging is on`);
+                        else {
+                            assert.ok(/free today/i.test(text), `${where} must say free today while charging is off`);
+                            assert.ok(!/machines: priced by the hour|<p>Priced by the hour|\n\nPriced by the hour/.test(text), `${where} must not present the hour's price as today's`);
+                        }
+                    }
+                    if (c.hour === 0) assert.ok(!/0¢/.test(html + md + c.desc), 'a zero rate reads as free, not "0¢ an hour"');
+                    assert.strictEqual(/is free today; once paying opens it is priced by the hour/.test(llms), !c.charging, 'llms-full.txt Pricing follows the charging switch');
+                    assert.strictEqual(/a computer is priced by the hour from/.test(llms), c.charging, 'llms-full.txt Pricing says priced by the hour only while charging is on');
                 } finally { srv2.close(); }
             });
         }

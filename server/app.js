@@ -16,11 +16,15 @@ const configLib = require('./config');
 
 const SITE_NAME = 'OpenVibe.Computer';
 const SUMMARY = layout.DESCRIPTION;
-// The public pages, for /llms-full.txt: the same pages llms.txt and the sitemap list.
-const PUBLIC_PAGES = [
+// The public pages, for /llms-full.txt: the same pages llms.txt and the sitemap list. Pricing says what the page says:
+// free today on OpenVibe's machines while charging is off (M6-1 review), the hourly price once it is on.
+const PRICING_TEXT = (charging) => (charging
+    ? 'Free with no time limit on your own Link machines. On OpenVibe\'s machines a computer is priced by the hour from OpenVibe\'s public price list (billing.openvibe.network/api/v1/prices), charged by the minute; you pick where it runs before you start.'
+    : 'Free with no time limit on your own Link machines. On OpenVibe\'s machines a computer is free today; once paying opens it is priced by the hour from OpenVibe\'s public price list (billing.openvibe.network/api/v1/prices), charged by the minute; you pick where it runs before you start.');
+const publicPages = (config) => [
     { title: SITE_NAME, url: '/', text: SUMMARY },
     { title: 'Computer templates', url: '/templates', text: 'Choose the browser profile behavior before Run places the desk: a browser, a throwaway browser, or a kept browser where the machine supports it.' },
-    { title: 'Pricing', url: '/pricing', text: 'Free with no time limit on your own Link machines. On OpenVibe\'s machines a computer is priced by the hour from OpenVibe\'s public price list (billing.openvibe.network/api/v1/prices), charged by the minute; you pick where it runs before you start.' },
+    { title: 'Pricing', url: '/pricing', text: PRICING_TEXT(!!(config && config.charging)) },
     { title: 'Computer API docs', url: '/docs', text: 'Computer forwards each signed-in person\'s Network token to Run. GET and POST /api/v1/computers, GET /api/v1/computers/{id}, POST /api/v1/computers/{id}/stop, screenshot, act and handoff. Run owns budgets, placement and session state.' },
     { title: 'Updates', url: '/updates', text: 'The first front door uses Run browser sessions. Desktop, GPU and always-on sessions follow as placement and templates arrive in Run.' },
 ];
@@ -62,7 +66,7 @@ function createApp(opts = {}) {
     // The same public pages with their text, for a model that wants the site in one read (llms-full.txt, llmstxt.org).
     app.get('/llms-full.txt', (_req, res) => res.type('text/plain').send(seo.llmsFull({
         site: SITE_NAME, summary: SUMMARY, base: 'https://openvibe.computer',
-        sections: [{ title: 'Pages', pages: PUBLIC_PAGES }],
+        sections: [{ title: 'Pages', pages: publicPages(config) }],
     })));
     app.get('/openapi.json', (_req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'openapi.json')));
     app.use('/api/v1', createApi({ run, sso, machines }));
