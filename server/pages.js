@@ -29,8 +29,12 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     const notHostsOf = (mine) => (mine || []).filter((x) => !(Array.isArray(x.roles) && x.roles.includes('desks.host')));
     // Plan 282: two machines of yours with the same name look alike in the picker, so the row you tap could be the other one.
     // Such a machine is never picked (not by a tap, not by ?where=, not by /start) until one is renamed in OpenVibe.Link.
-    const nameKey = (x) => String((x && x.name) || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    // Names that look the same are the same name: Unicode-equivalent spellings (an "é" as one code point or as "e" plus a
+    // combining accent, a full-width letter), invisible format characters, case and runs of spaces all fold together.
+    const nameKey = (x) => String((x && x.name) || '').normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase().normalize('NFKC');
     const sharesName = (x, mine) => { const k = nameKey(x); return !!k && (mine || []).filter((y) => nameKey(y) === k).length > 1; };
+    // A machine whose name another of yours shares is told apart by its id's end, wherever it is named.
+    const shownName = (x, mine) => (x.name && sharesName(x, mine) ? `${x.name} …${String(x.id).slice(-4).toUpperCase()}` : x.name || x.id);
     const RENAME_LINK = 'https://openvibe.link';
     // Choices as rows you tap, never a native select (UI note #474, 12-11: at 390 px the select cut the price to "10¢ an
     // hour l…"): each row names the place and says its price on its own line, so nothing is cut.
@@ -41,7 +45,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     // Network can preselect a Link host via ?where=<machine>, but only if it's yours and online.
     // Never select hosted placement on behalf of the user, even if their host is unavailable.
     const whereSelect = (k, mine, hour, chosen = '') => `<fieldset class="pick"><legend>Where it runs</legend>${pickRow('where', 'openvibe', 'OpenVibe\'s machines', pickText(hour, config), { required: true })}${hostsOf(mine).map((x) => sharesName(x, mine)
-        ? pickRow('where', x.id, x.name, 'same name as another machine', { disabled: true })
+        ? pickRow('where', x.id, shownName(x, mine), 'same name as another machine', { disabled: true })
         : pickRow('where', x.id, x.name || x.id, x.online ? 'free' : 'free · offline', { checked: x.online && x.id === chosen, disabled: !x.online })).join('')}${notHostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, 'does not run computers yet', { disabled: true })).join('')}${notHostsOf(mine).length ? `<p class="fine-print pick-why">A machine of yours runs computers once its Link is installed as a desk host (Linux). <a href="${DESK_HOST_DOC}">How to set it up</a></p>` : ''}${hostsOf(mine).some((x) => sharesName(x, mine)) ? `<p class="fine-print pick-why">Two of your machines have the same name, so we cannot tell which one you mean. Give one a new name to pick it. <a href="${RENAME_LINK}">Rename in OpenVibe.Link</a></p>` : ''}</fieldset>`;
     const card = (k, template, where) => `<article class="kind-card kind-card--ready"><span class="eyebrow">${esc(k.badge)}</span><h3>${esc(k.name)}</h3><p>${esc(k.for)}</p><p class="runs">Runs on ${esc(k.runs)}</p><form method="post" action="/start"><input type="hidden" name="kind" value="${esc(k.id)}"><fieldset class="pick pick--chips"><legend>Start from template</legend>${pickRow('template', 'browser', 'Browser', '', { checked: template === 'browser' })}${pickRow('template', 'throwaway', 'Throwaway', '', { checked: template === 'throwaway' })}${pickRow('template', 'kept-browser', 'Kept browser', 'not available yet', { disabled: true })}</fieldset>${where}<button class="button-primary" type="submit">${where ? `Start a ${esc(k.name.toLowerCase())}` : 'Sign in to choose where it runs'}</button></form></article>`;
     const soon = (k) => `<li class="kind-soon"><b>${esc(k.name)}</b><span>${esc(k.for)}</span><small>${esc(k.runs.replace(/\.$/, ''))}</small></li>`;
@@ -49,7 +53,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         if (!id) return '';
         const m = (mine || []).find((x) => x && x.id === id);
         const raw = String(id);
-        if (m && m.name) return sharesName(m, mine) ? `${m.name} …${raw.slice(-4).toUpperCase()}` : m.name;
+        if (m && m.name) return shownName(m, mine);
         return raw.startsWith('dev_') ? `Link machine …${raw.slice(-4).toUpperCase()}` : raw;
     };
     const whenText = (v) => {
@@ -117,7 +121,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
             const fix = h.agents.some((a) => a.fix === 'agent') ? `<a class="harness-fix" href="${CODES_AGENTS}">Fix it on OpenVibe.Codes</a>` : '';
             return `<div class="harnesses"><span class="harness-h">Coding agents</span><small class="harness-worker" data-worker="${h.worker}">${esc(WORKER[h.worker](role))}</small>${rows ? `<ul class="harness-list">${rows}</ul>` : `<p class="harness-none">${none}</p>`}${reported ? `<small class="harness-at" data-check="${h.check.state}">${esc(checkLine(h.check))}</small>` : ''}${fix}</div>`;
         };
-        const machineRow = (x) => `<li><strong>${esc(x.name || x.id)}</strong><span class="status${x.online ? ' is-on' : ''}">${x.online ? 'online' : 'offline'}</span><span>${esc(x.specs_words || x.os || '')}</span>${lanOf(x)}${(Array.isArray(x.roles) ? x.roles : []).map((r) => `<span class="role">${esc(r)}</span>`).join('')}${harnessBlock(x)}</li>`;
+        const machineRow = (x) => `<li><strong>${esc(shownName(x, mine))}</strong><span class="status${x.online ? ' is-on' : ''}">${x.online ? 'online' : 'offline'}</span><span>${esc(x.specs_words || x.os || '')}</span>${lanOf(x)}${(Array.isArray(x.roles) ? x.roles : []).map((r) => `<span class="role">${esc(r)}</span>`).join('')}${harnessBlock(x)}</li>`;
         const machinesSec = viewer.kind === 'user' && mine !== null ? `<section class="your-machines"><div class="section-heading"><div><span class="eyebrow">YOUR MACHINES</span><h2>Your machines</h2></div><a href="/api/v1/machines">Open API</a></div>${mine.length ? `<ul class="computer-list machine-list">${mine.map(machineRow).join('')}</ul>` : '<p>No machine yet. Pair a computer with the <a href="https://openvibe.link">OpenVibe Link</a> and it shows here, with what it lends to your agents.</p>'}<p class="muted"><a href="https://openvibe.link">Add a machine</a></p></section>` : '';
         send(res, { title: 'A computer for you, your AI, or both', body: body + machinesSec, viewer, config, path: '/' });
     });

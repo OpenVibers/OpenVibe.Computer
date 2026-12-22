@@ -279,6 +279,43 @@ test('two machines with the same name are never picked by guess; one is renamed 
     assert.equal(started[0].machine, 'dev_e5f6');
 });
 
+test('canonical-name-equivalence: two of your machines whose names are the same in Unicode are never picked, and are told apart (plan 282)', async (t) => {
+    const started = [];
+    const composed = 'Caf\u00e9 desk';     // "é" as one code point
+    const decomposed = 'Cafe\u0301 desk';  // "e" and a combining acute: the same name on screen
+    assert.notEqual(composed, decomposed);
+    const run = { list: async () => ({ sessions: [
+        { id: 'ses_1', kind: 'browser', state: 'running', placement: { machine: 'dev_a1b2' } },
+        { id: 'ses_2', kind: 'browser', state: 'running', placement: { machine: 'dev_c3d4' } },
+    ] }), create: async (_tok, body) => { started.push(body); return { id: 'ses_new' }; } };
+    const machines = { list: async () => ({ machines: [
+        { id: 'dev_a1b2', name: composed, online: true, roles: ['desks.host'] },
+        { id: 'dev_c3d4', name: decomposed, online: true, roles: ['desks.host'] },
+    ] }) };
+    const s = await serve({ run, machines }); t.after(s.close);
+    const home = (q = '') => fetch(`${s.base}/${q}`, { headers: { cookie: 'ov_token=person-a' } }).then((r) => r.text());
+    const html = await home();
+    const labels = [];
+    for (const id of ['dev_a1b2', 'dev_c3d4']) {
+        const m = html.match(new RegExp(`<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="${id}" disabled><span class="pick-body"><b>([^<]*)</b><small>same name as another machine</small>`));
+        assert.ok(m, `${id}: listed, not pickable`);
+        labels.push(m[1]);
+    }
+    assert.notEqual(labels[0].normalize('NFC'), labels[1].normalize('NFC'), 'the two rows read differently');
+    assert.match(html, /Two of your machines have the same name/);
+    const on = [...html.matchAll(/on ([^·<]+?) · /g)].map((x) => x[1].normalize('NFC'));
+    assert.ok(on.includes('Caf\u00e9 desk …A1B2') && on.includes('Caf\u00e9 desk …C3D4'), `your computers: told apart (${on.join(' | ')})`);
+    for (const id of ['dev_a1b2', 'dev_c3d4']) assert.doesNotMatch(await home(`?where=${id}`), /name="where" [^>]*checked/, `?where=${id} never preselects`);
+
+    const start = (where) => fetch(`${s.base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'ov_token=person-a' }, body: new URLSearchParams({ kind: 'browser', template: 'browser', where }) });
+    for (const id of ['dev_a1b2', 'dev_c3d4']) {
+        const refused = await start(id);
+        assert.equal(refused.status, 409, `${id}: refused`);
+        assert.match(await refused.text(), /Two machines have this name/);
+    }
+    assert.equal(started.length, 0, 'nothing started on a guess');
+});
+
 test('a missing page: a browser gets the not-found card in the Computer page, other clients a JSON 404 (UI note #325)', async (t) => {
     const s = await serve({ run: { list: async () => ({ sessions: [] }) } }); t.after(s.close);
     const page = await fetch(`${s.base}/this-page-does-not-exist`, { headers: { accept: 'text/html,application/xhtml+xml' } });
