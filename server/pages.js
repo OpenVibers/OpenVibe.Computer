@@ -6,6 +6,7 @@ const { esc } = require('./html');
 const { send } = require('./layout');
 const { priceText, kinds, templates, priceLine, cloudNow } = require('./product');
 const { hourWords } = require('./prices');
+const { harnessesOf } = require('./harness-ready');
 
 const fs = require('fs');
 const path = require('path');
@@ -13,6 +14,8 @@ const path = require('path');
 const SCREEN_JS = `/js/computer-screen.js?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'computer-screen.js'))).digest('hex').slice(0, 12)}`;
 // How a Link machine becomes a desk host (a role never installs anything: Link's installer does, Linux x86-64).
 const DESK_HOST_DOC = 'https://github.com/OpenVibers/OpenVibe.Link/blob/main/docs/computer.md#desk-hosts---desk-host-link-v0200';
+// Where a person installs or signs in a coding agent on their machines (OpenVibe.Codes' Agents page).
+const CODES_AGENTS = 'https://openvibe.codes/agents';
 
 function createPages({ config, run, sso, machines = null, prices = null }) {
     const r = express.Router();
@@ -83,7 +86,17 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         // Your machines (plan §AD.15: machines are Computer's): your own computers through the Link and the shared nodes.
         // Where it is on its own network (Link v0.73 specs.lan; plan §AD.15): the first address, and how many more.
         const lanOf = (x) => { const l = x && x.specs && Array.isArray(x.specs.lan) ? x.specs.lan.filter((a) => typeof a === 'string' && /^[0-9a-f.:]{3,45}$/i.test(a)) : []; return l.length ? `<span class="lan" title="${esc(l.join(', '))}">${esc(l[0])}${l.length > 1 ? ` +${l.length - 1}` : ''}</span>` : ''; };
-        const machineRow = (x) => `<li><strong>${esc(x.name || x.id)}</strong><span class="status${x.online ? ' is-on' : ''}">${x.online ? 'online' : 'offline'}</span><span>${esc(x.specs_words || x.os || '')}</span>${lanOf(x)}${(Array.isArray(x.roles) ? x.roles : []).map((r) => `<span class="role">${esc(r)}</span>`).join('')}</li>`;
+        // Its coding agents (plan 49): each one Ready or why not, from the machine's last reading and when it was taken.
+        // Installed is not signed in; the fix for an agent is on OpenVibe.Codes, where agents are set up and signed in.
+        const harnessBlock = (x) => {
+            const h = harnessesOf(x);
+            if (!h) return '';
+            const rows = h.agents.map((a) => `<li class="harness${a.ready ? ' is-ready' : ''}"><b>${esc(a.name)}</b><span class="harness-badge">${a.ready ? 'Ready' : 'Not ready'}</span><small>${esc(a.reason)}</small></li>`).join('');
+            const none = h.at ? 'No coding agent found on its last check.' : 'No reading yet. Its OpenVibe.Codes runner reports its agents when it checks in.';
+            const fix = h.agents.some((a) => a.fix === 'agent') ? `<a class="harness-fix" href="${CODES_AGENTS}">Fix it on OpenVibe.Codes</a>` : '';
+            return `<div class="harnesses"><span class="harness-h">Coding agents</span>${rows ? `<ul class="harness-list">${rows}</ul>` : `<p class="harness-none">${none}</p>`}${h.at ? `<small class="harness-at">Checked ${esc(h.at)}</small>` : ''}${fix}</div>`;
+        };
+        const machineRow = (x) => `<li><strong>${esc(x.name || x.id)}</strong><span class="status${x.online ? ' is-on' : ''}">${x.online ? 'online' : 'offline'}</span><span>${esc(x.specs_words || x.os || '')}</span>${lanOf(x)}${(Array.isArray(x.roles) ? x.roles : []).map((r) => `<span class="role">${esc(r)}</span>`).join('')}${harnessBlock(x)}</li>`;
         const machinesSec = viewer.kind === 'user' && mine !== null ? `<section class="your-machines"><div class="section-heading"><div><span class="eyebrow">YOUR MACHINES</span><h2>Your machines</h2></div><a href="/api/v1/machines">Open API</a></div>${mine.length ? `<ul class="computer-list machine-list">${mine.map(machineRow).join('')}</ul>` : '<p>No machine yet. Pair a computer with the <a href="https://openvibe.link">OpenVibe Link</a> and it shows here, with what it lends to your agents.</p>'}<p class="muted"><a href="https://openvibe.link">Add a machine</a></p></section>` : '';
         send(res, { title: 'A computer for you, your AI, or both', body: body + machinesSec, viewer, config, path: '/' });
     });

@@ -76,3 +76,14 @@ html[data-ov-motion="off"] .pick-body,html[data-ov-motion="off"] .pick-body::bef
 [data-control-holder]{overflow-wrap:anywhere}
 [data-control-holder]:not([data-tone="idle"])::before{content:"";display:inline-block;width:.55em;height:.55em;margin-inline-end:.4em;border-radius:50%;background:var(--controller-color,currentColor);box-shadow:0 0 .4em var(--controller-color,currentColor)}
 [data-tone="person"]{--controller-color:var(--good)}[data-tone="agent-0"]{--controller-color:#7863d9}[data-tone="agent-1"]{--controller-color:#20939c}[data-tone="agent-2"]{--controller-color:#ca7640}[data-tone="agent-3"]{--controller-color:#b76198}
+/* A machine's coding agents (plan 49): each one Ready or why not, when it was checked, and where to fix it. */
+.machine-list li>.harnesses{flex:1 1 100%;min-width:0;display:grid;gap:6px;margin-top:4px;font-size:.88rem}
+.harness-h{font-weight:600;color:var(--ink)}
+.harness-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.computer-list .harness-list li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 0;border:0}
+.harness-list b{font-weight:600;overflow-wrap:anywhere}
+.harness-list small,.harness-at,.harness-none{color:var(--muted);overflow-wrap:anywhere;margin:0}
+.harness-badge{padding:1px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);font-size:.78rem;font-weight:600}
+.harness.is-ready .harness-badge{border-color:transparent;background:color-mix(in srgb,var(--success-text,var(--good)) 14%,transparent);color:var(--success-text,var(--good))}
+.harness-fix{justify-self:start}
+@media (pointer: coarse){.harness-fix{display:inline-flex;align-items:center;min-height:44px}}
