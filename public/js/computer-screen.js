@@ -118,7 +118,8 @@
             .then(function (s) {
                 if (!s || !s.state) return;
                 lastCheck = Date.now();
-                if (s.state !== state) timeline();
+                // A new state also redraws the tries at this computer's task (computer-tries.js, plan 283).
+                if (s.state !== state) { timeline(); document.dispatchEvent(new CustomEvent('ov:computer-state', { detail: { state: s.state } })); }
                 state = s.state;
                 header(s);
                 if (state === 'running') { placingSince = 0; draw(); }

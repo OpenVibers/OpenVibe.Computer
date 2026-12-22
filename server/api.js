@@ -46,7 +46,7 @@ function createApi({ run, sso, machines = null }) {
         const t = token(req, res); if (!t) return;
         const session = await run.get(t, req.params.id);
         const task = session.task_id ? attemptsOf(session, await run.list(t, LIST_QUERY)) : null;
-        res.json(task || { task_id: null, complete: true, attempts: [] });
+        res.json(task || { task_id: null, complete: true, listed: true, attempts: [] });
     }));
     r.post('/computers/:id/stop', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.stop(t, req.params.id)); }));
     // The session page's activity list, kept current by its screen script (12-13: it was drawn once, at load).

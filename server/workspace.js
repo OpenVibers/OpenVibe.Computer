@@ -6,8 +6,11 @@
  * attempts in the person's own session list (their token, so only their own sessions), newest first.
  *
  *   attemptsOf(session, list) → null when the session belongs to no task, else
- *     { task_id, complete, attempts: [{ n, id, state, end_reason, current }] }   oldest first, n from 1
- *   complete is false when Run's list has more pages: older attempts may be missing, so nobody may count from 1.
+ *     { task_id, complete, listed, attempts: [{ n, id, state, end_reason, current }] }   oldest first
+ *   listed is false when Run's list could not be read (list null): only this attempt is known.
+ *   complete is false when Run's list has more pages or could not be read: older attempts may be missing, so nobody
+ *   may count from 1, and n is null on every attempt (a number would say "the first try" of one that may not be).
+ *   tryLabel(attempt, attempts, complete) is how one attempt reads to a person, the same on the page and in its script.
  */
 const TASK_ID = /^tsk_[0-9A-HJKMNP-TV-Z]{26}$/;
 // How each end reason (run.session@1 end.reason) reads to a person.
@@ -22,13 +25,23 @@ function attemptsOf(session, list) {
     for (const s of [session, ...((list && Array.isArray(list.sessions)) ? list.sessions : [])]) {
         if (s && s.task_id === task && typeof s.id === 'string' && !found.has(s.id)) found.set(s.id, s);
     }
+    const listed = !!list && Array.isArray(list.sessions);
+    const complete = listed && !list.next_cursor;
     // Run's ids are ULIDs (ses_<ULID>): their order is the order they were made in.
     const attempts = [...found.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((s, i) => ({
-        n: i + 1, id: s.id, state: String(s.state || ''),
+        n: complete ? i + 1 : null, id: s.id, state: String(s.state || ''),
         end_reason: s.state === 'ended' && s.end && END_WORDS[s.end.reason] ? s.end.reason : null,
         current: s.id === session.id,
     }));
-    return { task_id: task, complete: !!list && Array.isArray(list.sessions) && !list.next_cursor, attempts };
+    return { task_id: task, complete, listed, attempts };
 }
 
-module.exports = { attemptsOf, END_WORDS, LIST_QUERY, TASK_ID };
+// "Try 2" only when every try is known; otherwise where it stands from this one, which the ids order truthfully.
+function tryLabel(a, attempts, complete) {
+    if (complete && a.n) return a.current ? `Try ${a.n} · this one` : `Try ${a.n}`;
+    if (a.current) return 'This try';
+    const me = attempts.findIndex((x) => x.current);
+    return attempts.indexOf(a) < me ? 'An earlier try' : 'A later try';
+}
+
+module.exports = { attemptsOf, tryLabel, END_WORDS, LIST_QUERY, TASK_ID };
