@@ -12,6 +12,8 @@ function load(env = process.env) {
         runUrl: trim(env.OV_RUN_URL || 'https://openvibe.run'),
         // The machine registry (Bot holds it until the move, plan §AD.15): the internal address when both run here.
         machinesUrl: trim(env.OV_MACHINES_URL || env.OV_BOT_INTERNAL_URL || env.OV_BOT_URL || 'https://openvibe.bot'),
+        // Where a task's own page is (Actor's /tasks/:id), linked from each computer a task asked for.
+        actorUrl: trim(env.OV_ACTOR_URL || 'https://openvibe.actor'),
         clientId: env.OV_OAUTH_CLIENT_ID || 'computer', clientSecret: env.OV_OAUTH_CLIENT_SECRET || '',
         browserFreeMinutes: numberOrNull(env.COMPUTER_BROWSER_FREE_MINUTES),
         desktopFreeMinutes: numberOrNull(env.COMPUTER_DESKTOP_FREE_MINUTES),

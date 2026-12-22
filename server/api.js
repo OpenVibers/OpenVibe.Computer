@@ -1,5 +1,6 @@
 'use strict';
 const { controlDisplay } = require('./control-display');
+const { attemptsOf, LIST_QUERY } = require('./workspace');
 const express = require('express');
 
 function createApi({ run, sso, machines = null }) {
@@ -39,6 +40,14 @@ function createApi({ run, sso, machines = null }) {
         res.status(201).json(await run.create(t, { kind: 'browser', ...(template ? { template } : {}), ...runBody }));
     }));
     r.get('/computers/:id', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.get(t, req.params.id)); }));
+    // Every try at this computer's task (plan 283), oldest first, from the caller's own sessions. No task: no tries.
+    r.get('/computers/:id/attempts', wrap(async (req, res) => {
+        res.set('Cache-Control', 'private, no-store');
+        const t = token(req, res); if (!t) return;
+        const session = await run.get(t, req.params.id);
+        const task = session.task_id ? attemptsOf(session, await run.list(t, LIST_QUERY)) : null;
+        res.json(task || { task_id: null, complete: true, attempts: [] });
+    }));
     r.post('/computers/:id/stop', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.stop(t, req.params.id)); }));
     // The session page's activity list, kept current by its screen script (12-13: it was drawn once, at load).
     r.get('/computers/:id/timeline', wrap(async (req, res) => {

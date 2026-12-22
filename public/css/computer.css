@@ -76,3 +76,6 @@ html[data-ov-motion="off"] .pick-body,html[data-ov-motion="off"] .pick-body::bef
 [data-control-holder]{overflow-wrap:anywhere}
 [data-control-holder]:not([data-tone="idle"])::before{content:"";display:inline-block;width:.55em;height:.55em;margin-inline-end:.4em;border-radius:50%;background:var(--controller-color,currentColor);box-shadow:0 0 .4em var(--controller-color,currentColor)}
 [data-tone="person"]{--controller-color:var(--good)}[data-tone="agent-0"]{--controller-color:#7863d9}[data-tone="agent-1"]{--controller-color:#20939c}[data-tone="agent-2"]{--controller-color:#ca7640}[data-tone="agent-3"]{--controller-color:#b76198}
+
+/* One task, every try (plan 283): each try is a full 44 px target. */
+.task-tries li>a{display:inline-flex;align-items:center;min-height:44px;overflow-wrap:anywhere}
