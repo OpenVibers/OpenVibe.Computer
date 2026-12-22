@@ -29,7 +29,7 @@ test('home renders signed out and signed in; sign-in and computer controls are v
     const home = await fetch(s.base, { headers: { cookie: 'ov_token=person-a' } }); const html = await home.text();
     assert.match(html, /<script type="application\/ld\+json">[^<]*"@type":"WebSite"/, 'the home carries the site entity for search engines');
     assert.match(html, /"name":"OpenVibe\.Computer"/);
-    assert.match(html, /Your computers/); assert.match(html, /Browser/); assert.match(html, /Free on your own Link machines, with no time limit\. On OpenVibe(&#39;|')s machines: priced by the hour/, 'no price known yet: no number made up'); assert.match(html, /Coming as Run adds them/); assert.doesNotMatch(html, /hero-art|account-line/);
+    assert.match(html, /Your computers/); assert.match(html, /Browser/); assert.match(html, /Free on your own Link machines, with no time limit\. On OpenVibe(&#39;|')s machines: free today; priced by the hour once paying opens with OpenVibe credits\./, 'no price known yet, charging off: free today, no number made up'); assert.match(html, /<b>OpenVibe(&#39;|')s machines<\/b><small>free today<\/small>/, 'the start form says free today with no rate known'); assert.doesNotMatch(html, /machines: priced by the hour|<small>priced by the hour<\/small>/); assert.match(html, /Coming as Run adds them/); assert.doesNotMatch(html, /hero-art|account-line/);
     // UI note #2501: identical ended sessions need their start/end time, and the raw ses_ id stays off the list.
     assert.match(html, /started 2026-12-17 09:06 UTC/);
     assert.match(html, /ended 2026-12-17 09:07 UTC/);
