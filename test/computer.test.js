@@ -253,6 +253,32 @@ test('the price before Start comes from Billing, and you pick where it runs (12-
     assert.equal(started.length, 2);
 });
 
+test('two machines with the same name are never picked by guess; one is renamed first (plan 282)', async (t) => {
+    const started = [];
+    const run = { list: async () => ({ sessions: [{ id: 'ses_1', kind: 'browser', state: 'running', placement: { machine: 'dev_a1b2' } }] }), create: async (_tok, body) => { started.push(body); return { id: 'ses_new' }; } };
+    const machines = { list: async () => ({ machines: [
+        { id: 'dev_a1b2', name: 'Laptop', online: true, roles: ['desks.host'] },
+        { id: 'dev_c3d4', name: ' laptop ', online: true, roles: ['desks.host'] },
+        { id: 'dev_e5f6', name: 'Studio PC', online: true, roles: ['desks.host'] },
+    ] }) };
+    const s = await serve({ run, machines }); t.after(s.close);
+    const home = (q = '') => fetch(`${s.base}/${q}`, { headers: { cookie: 'ov_token=person-a' } }).then((r) => r.text());
+    const html = await home();
+    for (const id of ['dev_a1b2', 'dev_c3d4']) assert.match(html, new RegExp(`<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="${id}" disabled><span class="pick-body"><b>[^<]*</b><small>same name as another machine</small>`), `${id}: listed, not pickable`);
+    assert.match(html, /name="where" value="dev_e5f6"><span class="pick-body"><b>Studio PC<\/b><small>free<\/small>/, 'a machine with its own name is still pickable');
+    assert.match(html, /Two of your machines have the same name[^<]*<a href="https:\/\/openvibe\.link">Rename in OpenVibe\.Link<\/a>/, 'says why, and where to fix it');
+    assert.match(html, /on Laptop …A1B2/, 'your computers: the machine is told apart by its id\'s end');
+    assert.doesNotMatch(await home('?where=dev_a1b2'), /name="where" [^>]*checked/, '?where= never preselects a machine whose name is shared');
+
+    const start = (where) => fetch(`${s.base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'ov_token=person-a' }, body: new URLSearchParams({ kind: 'browser', template: 'browser', where }) });
+    const refused = await start('dev_c3d4');
+    assert.equal(refused.status, 409, 'a shared name: refused');
+    assert.match(await refused.text(), /Two machines have this name/);
+    assert.equal(started.length, 0, 'nothing started on a guess');
+    assert.equal((await start('dev_e5f6')).status, 303);
+    assert.equal(started[0].machine, 'dev_e5f6');
+});
+
 test('a missing page: a browser gets the not-found card in the Computer page, other clients a JSON 404 (UI note #325)', async (t) => {
     const s = await serve({ run: { list: async () => ({ sessions: [] }) } }); t.after(s.close);
     const page = await fetch(`${s.base}/this-page-does-not-exist`, { headers: { accept: 'text/html,application/xhtml+xml' } });

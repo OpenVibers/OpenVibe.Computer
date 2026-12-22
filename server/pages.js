@@ -25,6 +25,11 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     const hostsOf = (mine) => (mine || []).filter((x) => Array.isArray(x.roles) && x.roles.includes('desks.host'));
     // 12-13 (UI note #654): a machine of yours that hosts no desks was left out with no word; it is listed, not pickable, with why.
     const notHostsOf = (mine) => (mine || []).filter((x) => !(Array.isArray(x.roles) && x.roles.includes('desks.host')));
+    // Plan 282: two machines of yours with the same name look alike in the picker, so the row you tap could be the other one.
+    // Such a machine is never picked (not by a tap, not by ?where=, not by /start) until one is renamed in OpenVibe.Link.
+    const nameKey = (x) => String((x && x.name) || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const sharesName = (x, mine) => { const k = nameKey(x); return !!k && (mine || []).filter((y) => nameKey(y) === k).length > 1; };
+    const RENAME_LINK = 'https://openvibe.link';
     // Choices as rows you tap, never a native select (UI note #474, 12-11: at 390 px the select cut the price to "10¢ an
     // hour l…"): each row names the place and says its price on its own line, so nothing is cut.
     const pickRow = (name, value, title, line, { checked = false, disabled = false, required = false } = {}) => `<label class="pick-row${disabled ? ' is-off' : ''}"><input class="pick-in" type="radio" name="${esc(name)}" value="${esc(value)}"${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}${required ? ' required' : ''}><span class="pick-body"><b>${esc(title)}</b>${line ? `<small>${esc(line)}</small>` : ''}</span></label>`;
@@ -33,14 +38,16 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     const signInHref = (id) => `/auth/login?next=${encodeURIComponent(reviewHref(id))}`;
     // Network can preselect a Link host via ?where=<machine>, but only if it's yours and online.
     // Never select hosted placement on behalf of the user, even if their host is unavailable.
-    const whereSelect = (k, mine, hour, chosen = '') => `<fieldset class="pick"><legend>Where it runs</legend>${pickRow('where', 'openvibe', 'OpenVibe\'s machines', hour == null ? 'priced by the hour' : (config && config.charging) ? `${hourWords(hour)} an hour` : `free today, ${hourWords(hour)} an hour later`, { required: true })}${hostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, x.online ? 'free' : 'free · offline', { checked: x.online && x.id === chosen, disabled: !x.online })).join('')}${notHostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, 'does not run computers yet', { disabled: true })).join('')}${notHostsOf(mine).length ? `<p class="fine-print pick-why">A machine of yours runs computers once its Link is installed as a desk host (Linux). <a href="${DESK_HOST_DOC}">How to set it up</a></p>` : ''}</fieldset>`;
+    const whereSelect = (k, mine, hour, chosen = '') => `<fieldset class="pick"><legend>Where it runs</legend>${pickRow('where', 'openvibe', 'OpenVibe\'s machines', hour == null ? 'priced by the hour' : (config && config.charging) ? `${hourWords(hour)} an hour` : `free today, ${hourWords(hour)} an hour later`, { required: true })}${hostsOf(mine).map((x) => sharesName(x, mine)
+        ? pickRow('where', x.id, x.name, 'same name as another machine', { disabled: true })
+        : pickRow('where', x.id, x.name || x.id, x.online ? 'free' : 'free · offline', { checked: x.online && x.id === chosen, disabled: !x.online })).join('')}${notHostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, 'does not run computers yet', { disabled: true })).join('')}${notHostsOf(mine).length ? `<p class="fine-print pick-why">A machine of yours runs computers once its Link is installed as a desk host (Linux). <a href="${DESK_HOST_DOC}">How to set it up</a></p>` : ''}${hostsOf(mine).some((x) => sharesName(x, mine)) ? `<p class="fine-print pick-why">Two of your machines have the same name, so we cannot tell which one you mean. Give one a new name to pick it. <a href="${RENAME_LINK}">Rename in OpenVibe.Link</a></p>` : ''}</fieldset>`;
     const card = (k, template, where) => `<article class="kind-card kind-card--ready"><span class="eyebrow">${esc(k.badge)}</span><h3>${esc(k.name)}</h3><p>${esc(k.for)}</p><p class="runs">Runs on ${esc(k.runs)}</p><form method="post" action="/start"><input type="hidden" name="kind" value="${esc(k.id)}"><fieldset class="pick pick--chips"><legend>Start from template</legend>${pickRow('template', 'browser', 'Browser', '', { checked: template === 'browser' })}${pickRow('template', 'throwaway', 'Throwaway', '', { checked: template === 'throwaway' })}${pickRow('template', 'kept-browser', 'Kept browser', 'not available yet', { disabled: true })}</fieldset>${where}<button class="button-primary" type="submit">${where ? `Start a ${esc(k.name.toLowerCase())}` : 'Sign in to choose where it runs'}</button></form></article>`;
     const soon = (k) => `<li class="kind-soon"><b>${esc(k.name)}</b><span>${esc(k.for)}</span><small>${esc(k.runs.replace(/\.$/, ''))}</small></li>`;
     const machineLabel = (id, mine) => {
         if (!id) return '';
         const m = (mine || []).find((x) => x && x.id === id);
-        if (m && m.name) return m.name;
         const raw = String(id);
+        if (m && m.name) return sharesName(m, mine) ? `${m.name} …${raw.slice(-4).toUpperCase()}` : m.name;
         return raw.startsWith('dev_') ? `Link machine …${raw.slice(-4).toUpperCase()}` : raw;
     };
     const whenText = (v) => {
@@ -101,6 +108,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         if (where !== 'openvibe') {
             const mine = machines ? await machines.list(tokenOf(req)).then((x) => x.machines || []).catch(() => []) : [];
             const pick = hostsOf(mine).find((x) => x.id === where && x.online);
+            if (pick && sharesName(pick, mine)) return send(res, { title: 'Rename a machine first', body: `<section class="page-intro"><h1>Two machines have this name</h1><p>We cannot tell which one you mean, so nothing started. Give one of them a new name in OpenVibe.Link, then pick it again.</p><p><a href="${RENAME_LINK}">Rename in OpenVibe.Link</a> · <a href="${reviewHref(template)}">Back</a></p></section>`, viewer, config, path: '/' }, 409);
             if (!pick) return send(res, { title: 'Pick another machine', body: `<section class="page-intro"><h1>That machine cannot take it now</h1><p>It is offline, or it does not host desks. Start it on OpenVibe's machines, or bring the machine online in OpenVibe.Link.</p><a href="${reviewHref(template)}">Back</a></section>`, viewer, config, path: '/' }, 409);
             machine = pick.id;
         }
