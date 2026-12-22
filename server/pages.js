@@ -86,15 +86,30 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         // Your machines (plan §AD.15: machines are Computer's): your own computers through the Link and the shared nodes.
         // Where it is on its own network (Link v0.73 specs.lan; plan §AD.15): the first address, and how many more.
         const lanOf = (x) => { const l = x && x.specs && Array.isArray(x.specs.lan) ? x.specs.lan.filter((a) => typeof a === 'string' && /^[0-9a-f.:]{3,45}$/i.test(a)) : []; return l.length ? `<span class="lan" title="${esc(l.join(', '))}">${esc(l[0])}${l.length > 1 ? ` +${l.length - 1}` : ''}</span>` : ''; };
-        // Its coding agents (plan 49): each one Ready or why not, from the machine's last reading and when it was taken.
-        // Installed is not signed in; the fix for an agent is on OpenVibe.Codes, where agents are set up and signed in.
+        // Its coding agents (plan 49): each one Ready or why not, from the machine's last reading. Ready only on a fresh
+        // check by the machine itself: Bot's receipt time (fleet_at) is not when the agents were checked, so a reading of
+        // unknown or stale age says "Not confirmed". Whether it runs Codes jobs is what its Link reports (a `code` worker),
+        // not the saved role. Installed is not signed in; the fix for an agent is on OpenVibe.Codes.
+        const BADGE = { ready: 'Ready', unconfirmed: 'Not confirmed', blocked: 'Not ready' };
+        const WORKER = {
+            current: () => 'Codes job runner reported by its Link.',
+            legacy: () => 'Codes job runner reported by its Link, set up on the machine without the Codes worker role.',
+            missing: (role) => (role ? 'Codes worker role is on, but its Link reports no Codes job runner.' : 'Its Link reports no Codes job runner.'),
+        };
+        const checkLine = (c) => {
+            if (c.state === 'fresh') return `Checked ${c.at}`;
+            if (c.state === 'stale') return `Last checked ${c.at}: stale, so no agent shows Ready until it checks again`;
+            return `${c.received ? `Last report received ${c.received}; ` : ''}when its agents were checked is not known, so no agent shows Ready`;
+        };
         const harnessBlock = (x) => {
             const h = harnessesOf(x);
             if (!h) return '';
-            const rows = h.agents.map((a) => `<li class="harness${a.ready ? ' is-ready' : ''}"><b>${esc(a.name)}</b><span class="harness-badge">${a.ready ? 'Ready' : 'Not ready'}</span><small>${esc(a.reason)}</small></li>`).join('');
-            const none = h.at ? 'No coding agent found on its last check.' : 'No reading yet. Its OpenVibe.Codes runner reports its agents when it checks in.';
+            const role = Array.isArray(x.roles) && x.roles.includes('codes.worker');
+            const rows = h.agents.map((a) => `<li class="harness is-${a.state}"><b>${esc(a.name)}</b><span class="harness-badge">${BADGE[a.state]}</span><small>${esc(a.reason)}</small></li>`).join('');
+            const reported = Array.isArray(x.fleet);
+            const none = !reported ? 'No reading yet. Its OpenVibe.Codes runner reports its agents when it checks in.' : h.check.state === 'unknown' ? 'No coding agent in its last report.' : 'No coding agent found on its last check.';
             const fix = h.agents.some((a) => a.fix === 'agent') ? `<a class="harness-fix" href="${CODES_AGENTS}">Fix it on OpenVibe.Codes</a>` : '';
-            return `<div class="harnesses"><span class="harness-h">Coding agents</span>${rows ? `<ul class="harness-list">${rows}</ul>` : `<p class="harness-none">${none}</p>`}${h.at ? `<small class="harness-at">Checked ${esc(h.at)}</small>` : ''}${fix}</div>`;
+            return `<div class="harnesses"><span class="harness-h">Coding agents</span><small class="harness-worker" data-worker="${h.worker}">${esc(WORKER[h.worker](role))}</small>${rows ? `<ul class="harness-list">${rows}</ul>` : `<p class="harness-none">${none}</p>`}${reported ? `<small class="harness-at" data-check="${h.check.state}">${esc(checkLine(h.check))}</small>` : ''}${fix}</div>`;
         };
         const machineRow = (x) => `<li><strong>${esc(x.name || x.id)}</strong><span class="status${x.online ? ' is-on' : ''}">${x.online ? 'online' : 'offline'}</span><span>${esc(x.specs_words || x.os || '')}</span>${lanOf(x)}${(Array.isArray(x.roles) ? x.roles : []).map((r) => `<span class="role">${esc(r)}</span>`).join('')}${harnessBlock(x)}</li>`;
         const machinesSec = viewer.kind === 'user' && mine !== null ? `<section class="your-machines"><div class="section-heading"><div><span class="eyebrow">YOUR MACHINES</span><h2>Your machines</h2></div><a href="/api/v1/machines">Open API</a></div>${mine.length ? `<ul class="computer-list machine-list">${mine.map(machineRow).join('')}</ul>` : '<p>No machine yet. Pair a computer with the <a href="https://openvibe.link">OpenVibe Link</a> and it shows here, with what it lends to your agents.</p>'}<p class="muted"><a href="https://openvibe.link">Add a machine</a></p></section>` : '';

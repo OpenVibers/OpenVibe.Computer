@@ -5,27 +5,73 @@
  *
  * The reading is the machine's `fleet` as the machine registry answers it at GET /machines (Codes C9c; Contracts
  * bot.device-message@1 `fleet`): for each agent, whether it is installed and signed in, and its limit windows, read on
- * the machine by the OpenVibe.Codes runner's logins probe and stored by Bot at `fleet_at`. It carries no key, token or
- * account name, and nothing here adds one.
+ * the machine by the OpenVibe.Codes runner's logins probe. It carries no key, token or account name, and nothing here
+ * adds one.
  *
- * Installed is not signed in, and a sign-in is not a finished job: "Ready" means only that nothing in the last reading
- * stands in the way of a job on this machine (the agent is installed and signed in, no limit window is full, the
- * machine has the Codes worker role and is online). Every line says when that reading was taken. A missing reading is
- * "no reading yet", never "nothing installed".
+ * When it was checked. `fleet_at` is when Bot stored a heartbeat that carried the reading, not when the probe ran: the
+ * Link sends its last good reading with every heartbeat, keeps it when a probe fails, and Bot stores an unchanged one
+ * again every minute. So `fleet_at` only says a report was received. The time of the check itself is the machine's
+ * `fleet_checked_at` (when its logins probe last succeeded), and a reading counts only through it:
+ *   fresh    checked within FRESH_MS (the Link probes every 60 s)
+ *   stale    checked longer ago: the probe has stopped succeeding, or the machine has stopped reporting
+ *   unknown  no check time (only a receipt time, or none), or one too far in the future to trust
+ * An agent is Ready, the one confirmed state, only on a fresh check; a reading of unknown or stale age that has nothing
+ * against it is "not confirmed", never Ready.
  *
- *   harnessesOf(machine, now) → null (not a Codes machine and no reading) | { at, agents: [{ agent, name, ready, reason, fix }] }
+ * Whether it runs Codes jobs. A saved `codes.worker` role is the owner's request, not a capability: the Link starts its
+ * job worker for it only where the machine was installed with one and its sandbox probe passes. Bot sends a Codes job
+ * (runtime class `code`) to a machine only when its Link reports a worker with that class (`worker.classes`), so that
+ * report decides:
+ *   current  the Link reports a `code` worker and the role is saved
+ *   legacy   the Link reports a `code` worker set up on the machine itself, without the role (before roles existed)
+ *   missing  no `code` worker is reported, whatever the role says
+ *
+ * Installed is not signed in, and a sign-in is not a finished job: "Ready" means only that nothing in a fresh check
+ * stands in the way of a job on this machine. A missing reading is "no reading yet", never "nothing installed".
+ *
+ *   harnessesOf(machine, now) → null (no Codes runner reported or asked for, and no reading)
+ *                             | { check: { state, at, received }, worker, agents: [{ agent, name, state, ready, reason, fix }] }
  */
 // The agents OpenVibe.Codes' logins probe reports (its engine/logins.js); any other id is shown as it came.
 const NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode', 'command-code': 'Command Code', 'minimax-code': 'MiniMax Code' };
 // A window this full takes no new job until it frees: the same line as Codes' router (engine/router.js windowFull).
 const FULL_PCT = 95;
+// A check is fresh for five of the Link's 60-second probes (OpenVibe.Link internal/fleet DefaultInterval).
+const FRESH_MS = 5 * 60_000;
+// A check time this far ahead of our clock is not a time to trust.
+const SKEW_MS = 2 * 60_000;
+// The runtime class Codes' jobs run in (OpenVibe.Codes server/domain/run-client.js `class: 'code'`).
+const CODE_CLASS = 'code';
+const ROLE = 'codes.worker';
 const AGENT = /^[a-z0-9-]{1,40}$/;
+
+/** A time as milliseconds, or NaN when it is not one. */
+function msOf(v) {
+    if (v == null || v === '') return NaN;
+    const t = typeof v === 'number' ? v : Date.parse(String(v));
+    return Number.isFinite(t) ? t : NaN;
+}
 
 /** A time as "2026-12-22 08:10 UTC", or '' when it is not one. */
 function whenUtc(v) {
-    if (v == null || v === '') return '';
-    const d = new Date(typeof v === 'number' ? v : String(v));
-    return Number.isNaN(d.getTime()) ? '' : `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+    const t = msOf(v);
+    return Number.isNaN(t) ? '' : `${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+/** When the agents were last checked, and what that is worth: fresh, stale or unknown. `received` is Bot's receipt. */
+function checkOf(machine, now) {
+    const received = whenUtc(machine.fleet_at);
+    const checked = msOf(machine.fleet_checked_at);
+    if (Number.isNaN(checked) || checked > now + SKEW_MS) return { state: 'unknown', at: '', received };
+    return { state: now - checked <= FRESH_MS ? 'fresh' : 'stale', at: whenUtc(checked), received };
+}
+
+/** Whether the machine's Link reports a worker that runs Codes jobs: current, legacy (no role saved) or missing. */
+function workerOf(machine) {
+    const w = machine.worker;
+    const classes = w && typeof w === 'object' && Array.isArray(w.classes) ? w.classes : [];
+    if (!classes.includes(CODE_CLASS)) return 'missing';
+    return Array.isArray(machine.roles) && machine.roles.includes(ROLE) ? 'current' : 'legacy';
 }
 
 /** The first window that has no room for a new job, read as Codes' router reads it. */
@@ -40,30 +86,40 @@ function fullWindow(windows, now) {
     return null;
 }
 
+const blocked = (reason, fix = null) => ({ state: 'blocked', ready: false, reason, fix });
+
 /** One agent's state on this machine: the first thing that stops a job, in the order a person fixes them. */
-function stateOf(machine, a, now) {
-    const roles = Array.isArray(machine.roles) ? machine.roles : [];
-    if (a.installed !== true) return { ready: false, reason: 'Not installed', fix: 'agent' };
-    if (a.signed_in !== true) return { ready: false, reason: 'Installed, not signed in', fix: 'agent' };
+function stateOf(machine, a, ctx, now) {
+    if (a.installed !== true) return blocked('Not installed', 'agent');
+    if (a.signed_in !== true) return blocked('Installed, not signed in', 'agent');
     const full = fullWindow(a.windows, now);
     if (full) {
         const frees = whenUtc(full.resets_at);
-        return { ready: false, reason: `${String(full.name || 'Limit').slice(0, 40)} limit reached${frees ? `, frees ${frees}` : ''}`, fix: null };
+        return blocked(`${String(full.name || 'Limit').slice(0, 40)} limit reached${frees ? `, frees ${frees}` : ''}`);
     }
-    if (!roles.includes('codes.worker')) return { ready: false, reason: 'This machine does not run Codes jobs', fix: 'role' };
-    if (!machine.online) return { ready: false, reason: 'Machine offline', fix: null };
-    return { ready: true, reason: 'Signed in, room left', fix: null };
+    if (ctx.worker === 'missing') {
+        return ctx.role
+            ? blocked('Codes worker role is on, but the machine reports no Codes job runner', 'worker')
+            : blocked('This machine does not run Codes jobs', 'role');
+    }
+    if (!machine.online) return blocked('Machine offline');
+    if (ctx.check.state === 'unknown') return { state: 'unconfirmed', ready: false, reason: 'Signed in, room left in its last report, but when that was checked is not known', fix: null };
+    if (ctx.check.state === 'stale') return { state: 'unconfirmed', ready: false, reason: 'Signed in, room left when last checked, but that check is stale', fix: null };
+    return { state: 'ready', ready: true, reason: 'Signed in, room left', fix: null };
 }
 
 function harnessesOf(machine, now = Date.now()) {
     if (!machine || typeof machine !== 'object') return null;
-    const worker = Array.isArray(machine.roles) && machine.roles.includes('codes.worker');
-    if (!Array.isArray(machine.fleet)) return worker ? { at: '', agents: [] } : null;
+    const role = Array.isArray(machine.roles) && machine.roles.includes(ROLE);
+    const worker = workerOf(machine);
+    const check = checkOf(machine, now);
+    if (!Array.isArray(machine.fleet)) return role || worker !== 'missing' ? { check, worker, agents: [] } : null;
+    const ctx = { role, worker, check };
     const agents = machine.fleet
         .filter((a) => a && typeof a === 'object' && typeof a.agent === 'string' && AGENT.test(a.agent))
         .slice(0, 16)
-        .map((a) => ({ agent: a.agent, name: NAMES[a.agent] || a.agent, ...stateOf(machine, a, now) }));
-    return { at: whenUtc(machine.fleet_at), agents };
+        .map((a) => ({ agent: a.agent, name: NAMES[a.agent] || a.agent, ...stateOf(machine, a, ctx, now) }));
+    return { check, worker, agents };
 }
 
-module.exports = { harnessesOf, whenUtc, FULL_PCT, NAMES };
+module.exports = { harnessesOf, whenUtc, FULL_PCT, FRESH_MS, CODE_CLASS, NAMES };
