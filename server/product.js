@@ -3,10 +3,33 @@ const { hourWords } = require('./prices');
 const minutes = (n) => `${Math.floor(n / 60)} ${Math.floor(n / 60) === 1 ? 'hour' : 'hours'}${n % 60 ? ` ${n % 60} minutes` : ''} per month`;
 const freeText = (value, proposed) => value == null ? `Not configured · ${proposed}` : `${minutes(value)} included`;
 /** An hour on OpenVibe's machines in words: "10¢ an hour", from OpenVibe.Billing's price list (12-08). */
-const cloudText = (hourNano) => (hourNano == null ? 'priced by the hour (the price shows here before you start)' : `${hourWords(hourNano)} an hour, charged by the minute`);
+const cloudText = (hourNano) => (hourNano == null ? 'priced by the hour (the price shows here before you start)' : hourNano === 0 ? 'free' : `${hourWords(hourNano)} an hour, charged by the minute`);
+/** The rate once paying opens, while it has not: no rate known yet says "priced by the hour", never a made-up number. */
+const laterText = (hourNano) => (hourNano == null ? 'priced by the hour' : hourNano === 0 ? '' : cloudText(hourNano));
 /** The same with today's charge first while paying has not opened (12-13, Codex's UI note #759: the Pricing intro said
- *  "free today" while its own card said "10¢ an hour, charged by the minute" with nothing about later). */
-const cloudNow = (hourNano, config) => (hourNano != null && !(config && config.charging) ? `free today; ${cloudText(hourNano)} once paying opens` : cloudText(hourNano));
+ *  "free today" while its own card said "10¢ an hour, charged by the minute" with nothing about later). Charging off is
+ *  "free today" whether or not the later rate is known (M6-1 review: with no rate the search, social and JSON-LD text
+ *  said the machines were priced by the hour while nothing was charged). */
+const cloudNow = (hourNano, config) => {
+    if (config && config.charging) return cloudText(hourNano);
+    const later = laterText(hourNano);
+    return later ? `free today; ${later} once paying opens` : 'free today';
+};
+/** A short form for search and social snippets (≤160 with any rate): today's charge, then the hour's price. */
+const cloudShort = (hourNano, config) => {
+    if (config && config.charging) return hourNano == null ? 'priced by the hour, shown before you start' : hourNano === 0 ? 'free' : `${hourWords(hourNano)} an hour, by the minute`;
+    return hourNano == null ? 'free today, priced by the hour once paying opens' : hourNano === 0 ? 'free today' : `free today, ${hourWords(hourNano)} an hour once paying opens`;
+};
+/** The Pricing page's search/social/JSON-LD description: the body's own words when they fit 160, else the short form. */
+function pricingDescription(hourNano, config) {
+    const lead = "Computer pricing: your Link machines host desks free, with no time limit; OpenVibe's machines: ";
+    const full = `${lead}${cloudNow(hourNano, config)}.`;
+    return full.length <= 160 ? full : `${lead}${cloudShort(hourNano, config)}.`;
+}
+/** The one-line choice on the start form ("Where it runs"). */
+const pickText = (hourNano, config) => ((config && config.charging)
+    ? (hourNano == null ? 'priced by the hour' : hourNano === 0 ? 'free' : `${hourWords(hourNano)} an hour`)
+    : (hourNano == null || hourNano === 0 ? 'free today' : `free today, ${hourWords(hourNano)} an hour later`));
 const priceText = (hourNano, config) => { const t = cloudNow(hourNano, config); return t.charAt(0).toUpperCase() + t.slice(1); };
 function kinds(config, hourNano = null) {
     const cloud = `OpenVibe's machines: ${cloudNow(hourNano, config)}`;
@@ -30,7 +53,7 @@ function priceLine(config, hourNano = null) {
     const charging = config && config.charging;
     // Today's charge first, then the rate to come (UI note #175, 12-08: "10¢ an hour" read as charged beside "nothing is
     // charged yet").
-    if (hourNano != null && !charging) return `Free on your own Link machines, with no time limit. On OpenVibe's machines: free today; ${cloudText(hourNano)} once paying opens with OpenVibe credits.`;
+    if (!charging) { const later = laterText(hourNano); return `Free on your own Link machines, with no time limit. On OpenVibe's machines: free today${later ? `; ${later} once paying opens with OpenVibe credits` : ''}.`; }
     return `Free on your own Link machines, with no time limit. On OpenVibe's machines: ${cloudText(hourNano)}.`;
 }
-module.exports = { kinds, templates, freeText, priceText, priceLine, cloudText, cloudNow };
+module.exports = { kinds, templates, freeText, priceText, priceLine, cloudText, cloudNow, cloudShort, pickText, pricingDescription };
