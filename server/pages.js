@@ -4,8 +4,8 @@ const crypto = require('crypto');
 const { controlDisplay } = require('./control-display');
 const { esc } = require('./html');
 const { send } = require('./layout');
-const { priceText, kinds, templates, priceLine, cloudNow } = require('./product');
-const { hourWords } = require('./prices');
+const { priceText, kinds, templates, priceLine, cloudNow, pickText, pricingDescription } = require('./product');
+const { harnessesOf } = require('./harness-ready');
 
 const fs = require('fs');
 const path = require('path');
@@ -13,6 +13,8 @@ const path = require('path');
 const SCREEN_JS = `/js/computer-screen.js?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'computer-screen.js'))).digest('hex').slice(0, 12)}`;
 // How a Link machine becomes a desk host (a role never installs anything: Link's installer does, Linux x86-64).
 const DESK_HOST_DOC = 'https://github.com/OpenVibers/OpenVibe.Link/blob/main/docs/computer.md#desk-hosts---desk-host-link-v0200';
+// Where a person installs or signs in a coding agent on their machines (OpenVibe.Codes' Agents page).
+const CODES_AGENTS = 'https://openvibe.codes/agents';
 
 function createPages({ config, run, sso, machines = null, prices = null }) {
     const r = express.Router();
@@ -38,7 +40,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     const signInHref = (id) => `/auth/login?next=${encodeURIComponent(reviewHref(id))}`;
     // Network can preselect a Link host via ?where=<machine>, but only if it's yours and online.
     // Never select hosted placement on behalf of the user, even if their host is unavailable.
-    const whereSelect = (k, mine, hour, chosen = '') => `<fieldset class="pick"><legend>Where it runs</legend>${pickRow('where', 'openvibe', 'OpenVibe\'s machines', hour == null ? 'priced by the hour' : (config && config.charging) ? `${hourWords(hour)} an hour` : `free today, ${hourWords(hour)} an hour later`, { required: true })}${hostsOf(mine).map((x) => sharesName(x, mine)
+    const whereSelect = (k, mine, hour, chosen = '') => `<fieldset class="pick"><legend>Where it runs</legend>${pickRow('where', 'openvibe', 'OpenVibe\'s machines', pickText(hour, config), { required: true })}${hostsOf(mine).map((x) => sharesName(x, mine)
         ? pickRow('where', x.id, x.name, 'same name as another machine', { disabled: true })
         : pickRow('where', x.id, x.name || x.id, x.online ? 'free' : 'free · offline', { checked: x.online && x.id === chosen, disabled: !x.online })).join('')}${notHostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, 'does not run computers yet', { disabled: true })).join('')}${notHostsOf(mine).length ? `<p class="fine-print pick-why">A machine of yours runs computers once its Link is installed as a desk host (Linux). <a href="${DESK_HOST_DOC}">How to set it up</a></p>` : ''}${hostsOf(mine).some((x) => sharesName(x, mine)) ? `<p class="fine-print pick-why">Two of your machines have the same name, so we cannot tell which one you mean. Give one a new name to pick it. <a href="${RENAME_LINK}">Rename in OpenVibe.Link</a></p>` : ''}</fieldset>`;
     const card = (k, template, where) => `<article class="kind-card kind-card--ready"><span class="eyebrow">${esc(k.badge)}</span><h3>${esc(k.name)}</h3><p>${esc(k.for)}</p><p class="runs">Runs on ${esc(k.runs)}</p><form method="post" action="/start"><input type="hidden" name="kind" value="${esc(k.id)}"><fieldset class="pick pick--chips"><legend>Start from template</legend>${pickRow('template', 'browser', 'Browser', '', { checked: template === 'browser' })}${pickRow('template', 'throwaway', 'Throwaway', '', { checked: template === 'throwaway' })}${pickRow('template', 'kept-browser', 'Kept browser', 'not available yet', { disabled: true })}</fieldset>${where}<button class="button-primary" type="submit">${where ? `Start a ${esc(k.name.toLowerCase())}` : 'Sign in to choose where it runs'}</button></form></article>`;
@@ -90,7 +92,32 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         // Your machines (plan §AD.15: machines are Computer's): your own computers through the Link and the shared nodes.
         // Where it is on its own network (Link v0.73 specs.lan; plan §AD.15): the first address, and how many more.
         const lanOf = (x) => { const l = x && x.specs && Array.isArray(x.specs.lan) ? x.specs.lan.filter((a) => typeof a === 'string' && /^[0-9a-f.:]{3,45}$/i.test(a)) : []; return l.length ? `<span class="lan" title="${esc(l.join(', '))}">${esc(l[0])}${l.length > 1 ? ` +${l.length - 1}` : ''}</span>` : ''; };
-        const machineRow = (x) => `<li><strong>${esc(x.name || x.id)}</strong><span class="status${x.online ? ' is-on' : ''}">${x.online ? 'online' : 'offline'}</span><span>${esc(x.specs_words || x.os || '')}</span>${lanOf(x)}${(Array.isArray(x.roles) ? x.roles : []).map((r) => `<span class="role">${esc(r)}</span>`).join('')}</li>`;
+        // Its coding agents (plan 49): each one Ready or why not, from the machine's last reading. Ready only on a fresh
+        // check by the machine itself: Bot's receipt time (fleet_at) is not when the agents were checked, so a reading of
+        // unknown or stale age says "Not confirmed". Whether it runs Codes jobs is what its Link reports (a `code` worker),
+        // not the saved role. Installed is not signed in; the fix for an agent is on OpenVibe.Codes.
+        const BADGE = { ready: 'Ready', unconfirmed: 'Not confirmed', blocked: 'Not ready' };
+        const WORKER = {
+            current: () => 'Codes job runner reported by its Link.',
+            legacy: () => 'Codes job runner reported by its Link, set up on the machine without the Codes worker role.',
+            missing: (role) => (role ? 'Codes worker role is on, but its Link reports no Codes job runner.' : 'Its Link reports no Codes job runner.'),
+        };
+        const checkLine = (c) => {
+            if (c.state === 'fresh') return `Checked ${c.at}`;
+            if (c.state === 'stale') return `Last checked ${c.at}: stale, so no agent shows Ready until it checks again`;
+            return `${c.received ? `Last report received ${c.received}; ` : ''}when its agents were checked is not known, so no agent shows Ready`;
+        };
+        const harnessBlock = (x) => {
+            const h = harnessesOf(x);
+            if (!h) return '';
+            const role = Array.isArray(x.roles) && x.roles.includes('codes.worker');
+            const rows = h.agents.map((a) => `<li class="harness is-${a.state}"><b>${esc(a.name)}</b><span class="harness-badge">${BADGE[a.state]}</span><small>${esc(a.reason)}</small></li>`).join('');
+            const reported = Array.isArray(x.fleet);
+            const none = !reported ? 'No reading yet. Its OpenVibe.Codes runner reports its agents when it checks in.' : h.check.state === 'unknown' ? 'No coding agent in its last report.' : 'No coding agent found on its last check.';
+            const fix = h.agents.some((a) => a.fix === 'agent') ? `<a class="harness-fix" href="${CODES_AGENTS}">Fix it on OpenVibe.Codes</a>` : '';
+            return `<div class="harnesses"><span class="harness-h">Coding agents</span><small class="harness-worker" data-worker="${h.worker}">${esc(WORKER[h.worker](role))}</small>${rows ? `<ul class="harness-list">${rows}</ul>` : `<p class="harness-none">${none}</p>`}${reported ? `<small class="harness-at" data-check="${h.check.state}">${esc(checkLine(h.check))}</small>` : ''}${fix}</div>`;
+        };
+        const machineRow = (x) => `<li><strong>${esc(x.name || x.id)}</strong><span class="status${x.online ? ' is-on' : ''}">${x.online ? 'online' : 'offline'}</span><span>${esc(x.specs_words || x.os || '')}</span>${lanOf(x)}${(Array.isArray(x.roles) ? x.roles : []).map((r) => `<span class="role">${esc(r)}</span>`).join('')}${harnessBlock(x)}</li>`;
         const machinesSec = viewer.kind === 'user' && mine !== null ? `<section class="your-machines"><div class="section-heading"><div><span class="eyebrow">YOUR MACHINES</span><h2>Your machines</h2></div><a href="/api/v1/machines">Open API</a></div>${mine.length ? `<ul class="computer-list machine-list">${mine.map(machineRow).join('')}</ul>` : '<p>No machine yet. Pair a computer with the <a href="https://openvibe.link">OpenVibe Link</a> and it shows here, with what it lends to your agents.</p>'}<p class="muted"><a href="https://openvibe.link">Add a machine</a></p></section>` : '';
         send(res, { title: 'A computer for you, your AI, or both', body: body + machinesSec, viewer, config, path: '/' });
     });
@@ -155,14 +182,14 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         const hour = prices ? await prices.hourNano() : null;
         const rate = `Hosted rate on OpenVibe's machines: ${cloudNow(hour, config)}.`;
         const cards = templates.map((t) => `<article class="template-card"><span class="template-mark">${esc(t.mark)}</span><h2>${esc(t.name)}</h2><p>${esc(t.text)}</p><p class="runs">Runs on ${esc(t.placement || 'OpenVibe workers.')}</p><p class="fine-print">${esc(t.retention || '')}</p><p class="fine-print">${esc(rate)}</p>${t.available ? `<a class="button-primary" href="${href(t.id)}">Choose ${esc(t.name)}</a>` : `<span class="availability">Not available yet. ${esc(t.eligibility || '')} <a href="/pricing">Eligibility and Pricing</a></span>`}</article>`).join('');
-        send(res, { title: 'Computer templates', body: `<section class="page-intro"><span class="eyebrow">START A BROWSER COMPUTER</span><h1>Templates</h1><p>Choose a browser template, then review your machines and pricing before starting. Each template describes the profile it starts with.</p></section><div class="template-grid">${cards}</div>`, viewer, config, path: '/templates' });
+        send(res, { title: 'Computer templates', description: 'Computer templates: pick a browser template, review your machines and pricing, then start your computer.', body: `<section class="page-intro"><span class="eyebrow">START A BROWSER COMPUTER</span><h1>Templates</h1><p>Choose a browser template, then review your machines and pricing before starting. Each template describes the profile it starts with.</p></section><div class="template-grid">${cards}</div>`, viewer, config, path: '/templates' });
     });
     r.get('/pricing', async (req, res) => {
         const hour = prices ? await prices.hourNano() : null;
-        send(res, { title: 'Pricing', body: `<section class="page-intro"><span class="eyebrow">CLEAR BEFORE YOU START</span><h1>Pricing</h1><p>${esc(priceLine(config, hour))}</p></section><div class="price-grid"><article><h2>Your Link machines</h2><p>Free, with no time limit.</p></article><article><h2>OpenVibe's machines</h2><p>${esc(priceText(hour, config))}.</p></article><article><h2>Your price stays</h2><p>The price when you joined is the most you will pay; a lower price reaches everyone.</p></article></div><p class="fine-print">The price comes from OpenVibe's public price list, <a href="https://billing.openvibe.network/prices">billing.openvibe.network/prices</a>. What we make goes back into OpenVibe.</p>`, viewer: viewerOf(req), config, path: '/pricing' });
+        send(res, { title: 'Pricing', description: pricingDescription(hour, config), body: `<section class="page-intro"><span class="eyebrow">CLEAR BEFORE YOU START</span><h1>Pricing</h1><p>${esc(priceLine(config, hour))}</p></section><div class="price-grid"><article><h2>Your Link machines</h2><p>Free, with no time limit.</p></article><article><h2>OpenVibe's machines</h2><p>${esc(priceText(hour, config))}.</p></article><article><h2>Your price stays</h2><p>The price when you joined is the most you will pay; a lower price reaches everyone.</p></article></div><p class="fine-print">The price comes from OpenVibe's public price list, <a href="https://billing.openvibe.network/prices">billing.openvibe.network/prices</a>. What we make goes back into OpenVibe.</p>`, viewer: viewerOf(req), config, path: '/pricing' });
     });
-    r.get('/docs', (_req, res) => send(res, { title: 'Computer API docs', body: `<section class="page-intro"><span class="eyebrow">BUILD ON COMPUTER</span><h1>API documentation</h1><p>Computer forwards each signed-in person's Network token to Run. Run owns budgets, placement and session state.</p><p class="resource-links"><a href="/openapi.json">OpenAPI 3.1</a> · <a href="/.well-known/agent.json">Agent descriptor</a></p></section><pre>GET  /api/v1/computers\nPOST /api/v1/computers\nGET  /api/v1/computers/{id}\nPOST /api/v1/computers/{id}/stop\nPOST /api/v1/computers/{id}/screenshot\nPOST /api/v1/computers/{id}/act\nPOST /api/v1/computers/{id}/handoff</pre><p>Use a user Network token with the matching Run session capability. Computer does not use a service token on the person's behalf.</p>`, viewer: viewerOf(_req), config, path: '/docs' }));
-    r.get('/updates', (_req, res) => send(res, { title: 'Updates', body: '<section class="page-intro"><span class="eyebrow">UPDATES</span><h1>Computer is taking shape</h1><p>The first front door uses Run browser sessions. Desktop, GPU and always-on sessions follow as placement and templates arrive in Run.</p></section>', viewer: viewerOf(_req), config, path: '/updates' }));
+    r.get('/docs', (_req, res) => send(res, { title: 'Computer API docs', description: 'Computer API docs: start, stop and hand off computer sessions with your OpenVibe token; Run owns budgets, placement and session state.', body: `<section class="page-intro"><span class="eyebrow">BUILD ON COMPUTER</span><h1>API documentation</h1><p>Computer forwards each signed-in person's Network token to Run. Run owns budgets, placement and session state.</p><p class="resource-links"><a href="/openapi.json">OpenAPI 3.1</a> · <a href="/.well-known/agent.json">Agent descriptor</a></p></section><pre>GET  /api/v1/computers\nPOST /api/v1/computers\nGET  /api/v1/computers/{id}\nPOST /api/v1/computers/{id}/stop\nPOST /api/v1/computers/{id}/screenshot\nPOST /api/v1/computers/{id}/act\nPOST /api/v1/computers/{id}/handoff</pre><p>Use a user Network token with the matching Run session capability. Computer does not use a service token on the person's behalf.</p>`, viewer: viewerOf(_req), config, path: '/docs' }));
+    r.get('/updates', (_req, res) => send(res, { title: 'Updates', description: 'What shipped on OpenVibe.Computer: browser sessions first; desktop, GPU and always-on sessions follow as placement arrives in Run.', body: '<section class="page-intro"><span class="eyebrow">UPDATES</span><h1>Computer is taking shape</h1><p>The first front door uses Run browser sessions. Desktop, GPU and always-on sessions follow as placement and templates arrive in Run.</p></section>', viewer: viewerOf(_req), config, path: '/updates' }));
     return r;
 }
 module.exports = { createPages };
