@@ -90,25 +90,55 @@
     document.addEventListener('visibilitychange', function () { if (!document.hidden) timeline(); });
 
     function tell(text) { note.textContent = text; }
-    function waiting(text) { img.hidden = true; wait.hidden = false; say.textContent = text; }
+    // shownSeq is the desk's number for the picture on screen (plan item 170); any words over the screen forget it,
+    // so the next picture shows even when the desk has not changed.
+    var shownSeq = null;
+    function waiting(text) { shownSeq = null; img.hidden = true; wait.hidden = false; say.textContent = text; }
 
-    // The newest picture, loaded beside the old one and swapped in when it is whole, so the screen never flashes.
+    // The newest picture, loaded beside the old one and swapped in when it is whole, so the screen never flashes. Run
+    // says which picture it is (X-OV-Frame-Seq): one already on screen is not drawn again. A blank one (one flat
+    // colour, X-OV-Frame-Blank) is kept for its size, and the screen says nothing has loaded rather than show a white box.
     function draw() {
         if (loading || document.hidden || state !== 'running') return;
         loading = true;
-        var next = new Image();
-        next.onload = function () {
-            loading = false; fails = 0;
-            next.className = img.className; next.alt = img.alt;
-            next.setAttribute('data-live-img', '');
-            img.replaceWith(next); img = next;
-            wait.hidden = true;
-        };
-        next.onerror = function () {
-            loading = false; fails += 1;
+        var stop = function () { loading = false; };
+        var failed = function () {
+            stop(); fails += 1;
             if (fails === 3) waiting('The screen is not answering. It keeps trying.');
         };
-        next.src = api + '/still?t=' + Date.now();
+        fetch(api + '/still', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000), headers: { accept: 'image/*' } })
+            .then(function (r) {
+                if (!r.ok) throw Error('No picture');
+                var seq = r.headers.get('X-OV-Frame-Seq');
+                seq = /^\d{1,16}$/.test(seq || '') ? seq : null;
+                var blank = seq !== null && r.headers.get('X-OV-Frame-Blank') === 'true';
+                // Stopped while it came, or the same picture again: nothing to draw.
+                if (state !== 'running' || (seq !== null && seq === shownSeq)) {
+                    if (r.body) r.body.cancel().catch(function () {});
+                    stop(); if (state === 'running') fails = 0;
+                    return;
+                }
+                return r.blob().then(function (b) {
+                    var url = URL.createObjectURL(b);
+                    var next = new Image();
+                    next.onload = function () {
+                        URL.revokeObjectURL(url);
+                        stop();
+                        if (state !== 'running') return;
+                        fails = 0;
+                        next.className = img.className; next.alt = img.alt;
+                        next.setAttribute('data-live-img', '');
+                        next.hidden = blank;
+                        img.replaceWith(next); img = next;
+                        shownSeq = seq;
+                        if (blank) { wait.hidden = false; say.textContent = 'Nothing has loaded on the desk yet.'; }
+                        else wait.hidden = true;
+                    };
+                    next.onerror = function () { URL.revokeObjectURL(url); failed(); };
+                    next.src = url;
+                });
+            })
+            .catch(failed);
     }
 
     // The session's state: a starting desk shows its screen once it runs; a stopped one says so.
