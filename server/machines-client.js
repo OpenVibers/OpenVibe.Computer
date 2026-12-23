@@ -5,7 +5,9 @@
  * front door now, and every call carries the person's own token, so Bot answers exactly what it answers them.
  *
  *   list(token)                         → { machines: [machine] }
- *   get(token, id)                      → { machine }
+ *   get(token, id)                      → { machine }   (only the person's own machines; any other is 404)
+ *   nodes(token)                        → { nodes: [{ id, official, online, … }] }   (Bot's public list of the machines
+ *                                         that serve other people: official ones by id, a community one never named)
  *   desks(token, id), shares(token, id)
  *   leaseCreate(token, id, body), leaseGet(token, id, desk), leaseCommand(token, id, desk, body), leaseEnd(token, id, desk)
  */
@@ -31,6 +33,7 @@ function createMachinesClient({ baseUrl, fetchImpl = globalThis.fetch, timeoutMs
     return {
         list: (token) => request(token, '/machines'),
         get: (token, m) => request(token, `/machines/${id(m)}`),
+        nodes: (token) => request(token, '/nodes'),
         desks: (token, m) => request(token, `/machines/${id(m)}/desks`),
         shares: (token, m) => request(token, `/machines/${id(m)}/shares`),
         leaseCreate: (token, m, body) => request(token, `/machines/${id(m)}/desk-leases`, { method: 'POST', body: body || {} }),

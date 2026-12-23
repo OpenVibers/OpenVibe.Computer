@@ -6,7 +6,7 @@ const { esc } = require('./html');
 const { send } = require('./layout');
 const { priceText, kinds, templates, priceLine, cloudNow, pickText, pricingDescription } = require('./product');
 const { harnessesOf } = require('./harness-ready');
-const { hostOffline, machineOf } = require('./host-offline');
+const { hostOffline, machineOf, nodeOf } = require('./host-offline');
 
 const fs = require('fs');
 const path = require('path');
@@ -17,8 +17,18 @@ const DESK_HOST_DOC = 'https://github.com/OpenVibers/OpenVibe.Link/blob/main/doc
 // Where a person installs or signs in a coding agent on their machines (OpenVibe.Codes' Agents page).
 const CODES_AGENTS = 'https://openvibe.codes/agents';
 
-function createPages({ config, run, sso, machines = null, prices = null }) {
+function createPages({ config, run, sso, machines = null, prices = null, noteWaitMs = 1500 }) {
     const r = express.Router();
+    // Plan 285: the offline note is extra. Its lookup never holds the page longer than noteWaitMs, and a lookup that fails
+    // or is late is "not known" (no note), never "offline".
+    const within = (p, ms = noteWaitMs) => new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), ms);
+        Promise.resolve(p).then((v) => { clearTimeout(timer); resolve(v || null); }, () => { clearTimeout(timer); resolve(null); });
+    });
+    const isOpen = (s) => s && (s.state === 'starting' || s.state === 'running') && s.placement && s.placement.machine;
+    // Bot's public /nodes: the official machines, for a computer on one of OpenVibe's machines (Bot's /machines answers only yours).
+    const nodesOf = (t) => (machines && typeof machines.nodes === 'function' ? machines.nodes(t).then((x) => (x && Array.isArray(x.nodes) ? x.nodes : null)) : Promise.resolve(null));
+    const charging = () => !!(config && config.charging);
     // openvibe-sdk/sso gives the person's claims and no `kind`: asking for kind 'user' made every signed-in person a guest here, so nobody could start a
     // computer, and Sign in led back to the same page (found 2026-12-07; the tests' stand-in had set the kind itself).
     const viewerOf = (req) => (req.user ? { ...req.user, kind: 'user' } : { kind: 'anonymous' });
@@ -62,7 +72,9 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
             ]);
             sessions = s; mine = ms;
         }
-        const hour = prices ? await prices.hourNano() : null;
+        // Plan 285: a computer on a machine that is not yours (OpenVibe's) is looked up in Bot's public list, only when there is one.
+        const elsewhere = sessions.some((s) => isOpen(s) && s.placement.trust !== 'user-owned' && !machineOf(s, mine));
+        const [hour, nodes] = await Promise.all([prices ? prices.hourNano() : null, elsewhere ? within(Promise.resolve().then(() => nodesOf(tokenOf(req)))) : null]);
         // A computer is told apart by where it runs and how long it has been used, never by its raw ses_ id (12-16, UI note
         // #1477; the id stays on the computer's own page): "on node-01 · 12 min used · …X7K2".
         const rowDetail = (s) => {
@@ -78,7 +90,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
             const ended = s.state === 'ended';
             const name = `<strong>${esc(s.kind === 'browser' ? 'Browser computer' : s.kind)}</strong>`;
             // Plan 285: Run still says running when its machine has gone offline, and counts its time; say so beside Stop.
-            const off = hostOffline(s, machineOf(s, mine));
+            const off = hostOffline(s, machineOf(s, mine) || nodeOf(s, nodes), { charging: charging() });
             return `<li>${ended ? name : `<a href="/computers/${encodeURIComponent(s.id)}">${name}</a>`}<span class="status is-${esc(s.state)}">${esc(s.state)}</span><span class="muted">${esc(rowDetail(s))}</span>${ended ? '' : `<a href="/computers/${encodeURIComponent(s.id)}">Open</a><form method="post" action="/computers/${encodeURIComponent(s.id)}/stop"><button class="button-quiet">Stop</button></form>`}${off ? `<p class="host-off" data-cost="${off.cost}">${esc(off.note)}</p>` : ''}</li>`;
         }).join('');
         const body = `<section class="hero"><div><span class="eyebrow">YOUR COMPUTER, WHEREVER YOU ARE</span><h1>Start a remote desktop in your browser for yourself or an AI, on your own computer or an OpenVibe machine.</h1><p>Choose where it runs, keep control close, and bring your own Link machine for free use.</p><a class="button-primary" href="#start">Start a computer</a> <a class="button-secondary" href="/templates">Explore templates</a></div></section>
@@ -158,10 +170,16 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         try {
             const session = await run.get(tokenOf(req), req.params.id);
             // Plan 285: the machine it runs on, as the registry answers the person; a failed lookup says nothing about it.
-            const placed = session.state !== 'ended' && session.placement && session.placement.machine;
+            // Your own machine from /machines/:id; OpenVibe's from the public /nodes (the first answers only yours); a session with no
+            // trust recorded (made before Run set it) tries yours first.
+            const placed = isOpen(session) ? session.placement.machine : null;
+            const trust = placed ? session.placement.trust : null;
+            const own = () => machines.get(tokenOf(req), placed).then((x) => (x && x.machine) || null);
+            const official = () => nodesOf(tokenOf(req)).then((list) => nodeOf(session, list));
+            const lookup = () => (trust === 'user-owned' ? own() : trust ? official() : own().catch(() => null).then((m) => m || official()));
             const [control, timeline, snapshot, host] = await Promise.all([run.control(tokenOf(req), session.id), run.timeline(tokenOf(req), session.id), run.snapshot(tokenOf(req), session.id),
-                placed && machines ? machines.get(tokenOf(req), placed).then((x) => (x && x.machine) || null).catch(() => null) : null]);
-            const off = hostOffline(session, host);
+                placed && machines ? within(Promise.resolve().then(lookup)) : null]);
+            const off = hostOffline(session, host, { charging: charging() });
             const presence = controlDisplay(control.lease);
             const actions = (timeline.actions || []).map((a) => `<li><strong>${esc(a.action || a.kind)}</strong><span>${esc(a.actor.kind)} · ${esc(a.result)}${a.code ? ` · ${esc(a.code)}` : ''}</span><time>${esc(a.at)}</time></li>`).join('');
             const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine ? machineLabel(session.placement.machine, null) : 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p>${off ? `<p class="host-off" data-host-off data-cost="${off.cost}" role="status">${esc(off.note)}</p>` : ''}</section>

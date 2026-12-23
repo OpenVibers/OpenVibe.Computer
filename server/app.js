@@ -76,7 +76,7 @@ function createApp(opts = {}) {
     app.use('/shared', require('openvibe-shared/serve').handler());
     app.use(express.static(path.join(__dirname, '..', 'public'), { index: false, maxAge: '1h' }));
     const prices = opts.prices || require('./prices').createPrices({ billingUrl: config.billingUrl, fetchImpl: opts.fetchImpl });
-    app.use(createPages({ config, run, sso, machines, prices }));
+    app.use(createPages({ config, run, sso, machines, prices, noteWaitMs: opts.noteWaitMs }));
     // Anything else (12-10, UI note #325: a bare 404 with no bar, no footer and a 980 px layout on a phone): a browser
     // gets the network's not-found card in the Computer page; the API and other clients a JSON 404. Never indexed.
     app.use((req, res) => {

@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const express = require('express');
 const { createApp } = require('../server/app');
-const { hostOffline, machineOf } = require('../server/host-offline');
+const { hostOffline, machineOf, nodeOf } = require('../server/host-offline');
 
 const config = { port: 0, host: '127.0.0.1', baseUrl: 'http://computer.test', networkUrl: 'https://openvibe.network', runUrl: 'https://openvibe.run', machinesUrl: 'https://openvibe.bot', browserFreeMinutes: null, desktopFreeMinutes: null };
 function fakeSso() {
@@ -18,8 +18,8 @@ function fakeSso() {
         extractToken: (req) => { const m = (req.headers.cookie || '').match(/(?:^|;\s*)ov_token=([^;]+)/); return m ? m[1] : null; },
     };
 }
-async function serve(opts) {
-    const { app } = createApp({ config, sso: fakeSso(), ...opts });
+async function serve(opts, cfg = {}) {
+    const { app } = createApp({ config: { ...config, ...cfg }, sso: fakeSso(), ...opts });
     const server = http.createServer(app); await new Promise((r) => server.listen(0, '127.0.0.1', r));
     return { base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) };
 }
@@ -27,75 +27,116 @@ const OWN = 'dev_01JOWN00000000000000000000';
 const HOSTED = 'dev_01JHOST0000000000000000000';
 const UP = 'dev_01JUP000000000000000000000';
 const OLD = 'dev_01JOLD000000000000000000000';
+const COMMUNITY = 'dev_01JCOMM0000000000000000000';
 const placed = (machine, trust) => ({ machine, desk: 'desk-1', trust, offer_id: null, region: null, reasons: [] });
 const session = (id, state, placement) => ({ id, kind: 'browser', state, placement, usage: { desk_seconds: 120 }, created_at: '2026-12-23T08:00:00.000Z' });
+// The person's own machines: all Bot's /machines answers them.
 const mine = [
     { id: OWN, name: 'Studio PC', online: false, roles: ['desks.host'] },
-    { id: HOSTED, name: 'ov-node-01', online: false, roles: ['desks.host'] },
     { id: UP, name: 'Laptop', online: true, roles: ['desks.host'] },
     { id: OLD, name: 'Old box', online: false, roles: ['desks.host'] },
 ];
+// Bot's public /nodes: an official machine by its id, a community one never named.
+const nodes = [
+    { id: HOSTED, name: 'ov-node-01', official: true, online: false },
+    { id: 'community-1', name: 'Community machine', official: false, online: false },
+];
+// A stand-in that answers as Bot does: /machines/:id only for the person's own machine, 404 for any other.
+const notYours = () => Object.assign(new Error('no such machine of yours'), { status: 404, code: 'bot.device_not_found' });
+const bot = (extra = {}) => ({
+    list: async () => ({ machines: mine }),
+    get: async (_t, id) => { const m = mine.find((x) => x.id === id); if (!m) throw notYours(); return { machine: m }; },
+    nodes: async () => ({ nodes }),
+    ...extra,
+});
 const page = { get: async () => ({ machine: null }), control: async () => ({ lease: null }), timeline: async () => ({ actions: [] }), snapshot: async () => ({}) };
 const get = (base, path) => fetch(`${base}${path}`, { headers: { cookie: 'ov_token=person-a' } });
 
-test('only a firm offline from the registry, on an open computer, says so; what it costs follows Run\'s trust', () => {
-    const own = hostOffline(session('ses_1', 'running', placed(OWN, 'user-owned')), mine[0]);
+test('only a firm offline from the registry, on an open computer, says so; what it costs follows Run\'s trust and whether charging is on', () => {
+    const own = hostOffline(session('ses_1', 'running', placed(OWN, 'user-owned')), mine[0], { charging: true });
     assert.equal(own.cost, 'free'); assert.doesNotMatch(own.note, /minutes/, 'your own machine: no word of money');
     assert.match(own.note, /^Its machine is offline, so Run has not seen this computer stop\. Stop it to end it now\.$/);
-    assert.match(hostOffline(session('ses_2', 'starting', placed(HOSTED, 'first-party')), mine[1]).note, /Its minutes still count until it ends\./);
+    assert.match(hostOffline(session('ses_2', 'starting', placed(HOSTED, 'first-party')), nodes[0], { charging: true }).note, /Its minutes still count until it ends\./);
+    // Charging off: OpenVibe's machines are free today (the pricing page), so the note says nothing about minutes counting.
+    for (const trust of ['first-party', 'community', undefined]) {
+        const today = hostOffline(session('ses_2', 'running', placed(HOSTED, trust)), nodes[0], { charging: false });
+        assert.equal(today.cost, 'free-today', String(trust)); assert.doesNotMatch(today.note, /minutes|count/, String(trust));
+        assert.equal(hostOffline(session('ses_2', 'running', placed(HOSTED, trust)), nodes[0]).cost, 'free-today', 'charging is off unless said');
+    }
     // A session from before Run reported trust: its minutes may count, never "free".
-    assert.equal(hostOffline(session('ses_3', 'running', placed(OLD, undefined)), mine[3]).cost, 'unknown');
-    assert.equal(hostOffline(session('ses_3', 'running', placed(OLD, 'something-new')), mine[3]).cost, 'unknown');
+    assert.equal(hostOffline(session('ses_3', 'running', placed(OLD, undefined)), mine[2], { charging: true }).cost, 'unknown');
+    assert.equal(hostOffline(session('ses_3', 'running', placed(OLD, 'something-new')), mine[2], { charging: true }).cost, 'unknown');
     for (const [why, s, m] of [
-        ['online', session('a', 'running', placed(UP, 'user-owned')), mine[2]],
+        ['online', session('a', 'running', placed(UP, 'user-owned')), mine[1]],
         ['ended', session('b', 'ended', placed(OWN, 'user-owned')), mine[0]],
         ['placing', session('c', 'placing', null), mine[0]],
         ['online unknown', session('d', 'running', placed(OWN, 'user-owned')), { id: OWN }],
         ['online not a boolean', session('e', 'running', placed(OWN, 'user-owned')), { id: OWN, online: 'false' }],
-        ['another machine', session('f', 'running', placed(OWN, 'user-owned')), mine[1]],
+        ['another machine', session('f', 'running', placed(OWN, 'user-owned')), nodes[0]],
         ['no lookup', session('g', 'running', placed(OWN, 'user-owned')), null],
-    ]) assert.equal(hostOffline(s, m), null, why);
+    ]) assert.equal(hostOffline(s, m, { charging: true }), null, why);
     assert.equal(machineOf(session('h', 'running', placed(OWN, 'user-owned')), null), null, 'a failed list is not a machine');
     assert.equal(machineOf(session('h', 'running', placed('dev_01JGONE00000000000000000000', 'user-owned')), mine), null, 'a machine not in the list is not offline');
+    assert.equal(nodeOf(session('i', 'running', placed(HOSTED, 'first-party')), nodes), nodes[0]);
+    assert.equal(nodeOf(session('i', 'running', placed('community-1', 'community')), nodes), null, 'a community machine is never matched');
+    assert.equal(nodeOf(session('i', 'running', placed(HOSTED, 'first-party')), null), null, 'a failed /nodes is not a machine');
 });
 
-test('the home list: the note under each computer whose machine is offline, none when the registry fails', async (t) => {
+test('the home list: the note under each computer whose machine is offline, yours or OpenVibe\'s; none when the registry fails', async (t) => {
     const sessions = [
         session('ses_own', 'running', placed(OWN, 'user-owned')),
         session('ses_hosted', 'running', placed(HOSTED, 'first-party')),
+        session('ses_comm', 'running', placed(COMMUNITY, 'community')),
         session('ses_up', 'running', placed(UP, 'user-owned')),
         { ...session('ses_done', 'ended', placed(OWN, 'user-owned')), ended_at: '2026-12-23T08:30:00.000Z' },
     ];
     const run = { list: async () => ({ sessions }) };
-    const s = await serve({ run, machines: { list: async () => ({ machines: mine }) } }); t.after(s.close);
+    const rowsOf = (html) => { const rows = html.split('<li>').filter((x) => x.includes('/computers/ses_') || x.includes('Browser computer')); return (id) => rows.find((x) => x.includes(`…${id.slice(-4).toUpperCase()}`)); };
+    const s = await serve({ run, machines: bot() }, { charging: true }); t.after(s.close);
     const html = await (await get(s.base, '/')).text();
-    const rows = html.split('<li>').filter((x) => x.includes('/computers/ses_') || x.includes('Browser computer'));
-    const row = (id) => rows.find((x) => x.includes(`…${id.slice(-4).toUpperCase()}`));
+    const row = rowsOf(html);
     assert.match(row('ses_own'), /<form method="post" action="\/computers\/ses_own\/stop">.*<p class="host-off" data-cost="free">Its machine is offline, so Run has not seen this computer stop\. Stop it to end it now\.<\/p><\/li>/);
-    assert.match(row('ses_hosted'), /<p class="host-off" data-cost="counts">[^<]*Its minutes still count until it ends\./);
+    assert.match(row('ses_hosted'), /<p class="host-off" data-cost="counts">[^<]*Its minutes still count until it ends\./, 'OpenVibe\'s machine, from Bot\'s public /nodes');
+    assert.doesNotMatch(row('ses_comm'), /host-off/, 'a community machine is not named in /nodes: not known');
     assert.doesNotMatch(row('ses_up'), /host-off/, 'online machine: nothing');
     assert.doesNotMatch(row('ses_done'), /host-off/, 'ended: nothing');
     assert.equal((html.match(/class="host-off"/g) || []).length, 2);
 
-    const down = await serve({ run, machines: { list: async () => { throw new Error('registry down'); } } }); t.after(down.close);
+    // Charging off (the default): OpenVibe's machines are free today, so no word that its minutes count.
+    const off = await serve({ run, machines: bot() }); t.after(off.close);
+    const today = rowsOf(await (await get(off.base, '/')).text());
+    assert.match(today('ses_hosted'), /<p class="host-off" data-cost="free-today">Its machine is offline, so Run has not seen this computer stop\. Stop it to end it now\.<\/p>/);
+
+    // Only your own computers: /nodes is not asked at all.
+    let asked = 0;
+    const ownOnly = await serve({ run: { list: async () => ({ sessions: [sessions[0], sessions[3]] }) }, machines: bot({ nodes: async () => { asked++; return { nodes }; } }) }); t.after(ownOnly.close);
+    await (await get(ownOnly.base, '/')).text();
+    assert.equal(asked, 0);
+
+    const down = await serve({ run, machines: { list: async () => { throw new Error('registry down'); }, nodes: async () => { throw new Error('registry down'); } } }); t.after(down.close);
     const quiet = await get(down.base, '/');
     assert.equal(quiet.status, 200);
     assert.doesNotMatch(await quiet.text(), /host-off/, 'a failed lookup is not "offline"');
 });
 
-test('the computer page asks the registry for its own machine as the person, and says so only when it is offline', async (t) => {
+test('the computer page asks the registry as the person, yours from /machines/:id and OpenVibe\'s from /nodes, and says so only when it is offline', async (t) => {
     const asked = [];
     let current = session('ses_own', 'running', placed(OWN, 'user-owned'));
-    let answer = async (token, id) => { asked.push([token, id]); return { machine: mine.find((m) => m.id === id) }; };
+    let answer = async (token, id) => { asked.push([token, id]); return bot().get(token, id); };
     const run = { ...page, get: async () => current };
-    const s = await serve({ run, machines: { list: async () => ({ machines: mine }), get: (...a) => answer(...a) } }); t.after(s.close);
+    const s = await serve({ run, machines: bot({ get: (...a) => answer(...a) }) }, { charging: true }); t.after(s.close);
 
     let html = await (await get(s.base, '/computers/ses_own')).text();
     assert.match(html, /<p class="host-off" data-host-off data-cost="free" role="status">Its machine is offline, so Run has not seen this computer stop\. Stop it to end it now\.<\/p><\/section>/);
     assert.deepEqual(asked, [['person-a', OWN]], 'the person\'s token, the placement\'s machine');
 
     current = session('ses_hosted', 'running', placed(HOSTED, 'first-party'));
-    assert.match(await (await get(s.base, '/computers/ses_hosted')).text(), /data-host-off data-cost="counts" role="status">[^<]*Its minutes still count until it ends\./);
+    assert.match(await (await get(s.base, '/computers/ses_hosted')).text(), /data-host-off data-cost="counts" role="status">[^<]*Its minutes still count until it ends\./, 'Bot 404s /machines/:id for OpenVibe\'s machine; /nodes answers');
+    // Made before Run set trust: not yours (404), so /nodes; its minutes may count.
+    current = session('ses_old', 'running', placed(HOSTED, undefined));
+    assert.match(await (await get(s.base, '/computers/ses_old')).text(), /data-host-off data-cost="unknown" role="status">[^<]*Its minutes may still count\./);
+    current = session('ses_comm', 'running', placed(COMMUNITY, 'community'));
+    assert.doesNotMatch(await (await get(s.base, '/computers/ses_comm')).text(), /host-off/);
 
     current = session('ses_up', 'running', placed(UP, 'user-owned'));
     assert.doesNotMatch(await (await get(s.base, '/computers/ses_up')).text(), /host-off/);
@@ -110,6 +151,24 @@ test('the computer page asks the registry for its own machine as the person, and
     const failed = await get(s.base, '/computers/ses_own');
     assert.equal(failed.status, 200, 'the page stays up');
     assert.doesNotMatch(await failed.text(), /host-off/, 'a failed lookup is not "offline"');
+
+    // Charging off: OpenVibe's machine, no word that its minutes count.
+    const free = await serve({ run, machines: bot() }); t.after(free.close);
+    current = session('ses_hosted', 'running', placed(HOSTED, 'first-party'));
+    const today = await (await get(free.base, '/computers/ses_hosted')).text();
+    assert.match(today, /data-host-off data-cost="free-today" role="status">Its machine is offline, so Run has not seen this computer stop\. Stop it to end it now\.<\/p>/);
+});
+
+test('a registry that never answers holds neither page: they render without the note', { timeout: 5000 }, async (t) => {
+    const never = () => new Promise(() => {});
+    const run = { ...page, list: async () => ({ sessions: [session('ses_hosted', 'running', placed(HOSTED, 'first-party'))] }), get: async () => session('ses_own', 'running', placed(OWN, 'user-owned')) };
+    const s = await serve({ run, machines: { list: async () => ({ machines: mine }), get: never, nodes: never }, noteWaitMs: 25 }, { charging: true }); t.after(s.close);
+    const one = await get(s.base, '/computers/ses_own');
+    assert.equal(one.status, 200);
+    assert.doesNotMatch(await one.text(), /host-off/, 'a late lookup is not "offline"');
+    const home = await get(s.base, '/');
+    assert.equal(home.status, 200);
+    assert.doesNotMatch(await home.text(), /host-off/);
 });
 
 test('the live page hides the note once Run says the computer ended (a late answer never leaves it saying "not seen stop")', async () => {
