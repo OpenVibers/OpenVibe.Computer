@@ -19,17 +19,19 @@ const config = { port: 0, host: '127.0.0.1', baseUrl: 'http://computer.test', ne
 const person = { sub: '7', subject_id: 'usr_a', username: 'person-a', display_name: 'Person A', role: 'user' };
 const sso = { router: () => express.Router(), optionalAuth: () => (req, _res, next) => { req.user = person; next(); }, requireAuth: () => (req, _res, next) => { req.user = person; next(); }, extractToken: () => 'person-a' };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+// A different picture, two pixels wide, so the screen's naturalWidth says which one is drawn.
+const WIDE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAAAAADRSSBWAAAAC0lEQVR4nGNg+A8AAQIBAEK+vGgAAAAASUVORK5CYII=', 'base64');
 const BLANK = 'Nothing has loaded on the desk yet.';
 
 // Each page has its own desk: what its still answers, how many stills it was asked, and whether it still runs.
 const desks = new Map();
-const desk = (id) => { if (!desks.has(id)) desks.set(id, { headers: {}, asked: 0, delay: 0, ended: false }); return desks.get(id); };
+const desk = (id) => { if (!desks.has(id)) desks.set(id, { headers: {}, body: PNG, asked: 0, delay: 0, ended: false }); return desks.get(id); };
 const still = createRunClient({ baseUrl: 'https://run.test', fetchImpl: async (url) => {
     const d = desk(decodeURIComponent(url.split('/sessions/')[1].split('/')[0]));
     d.asked += 1;
     const headers = { 'content-type': 'image/png', ...d.headers };
     if (d.delay) await new Promise((r) => setTimeout(r, d.delay));
-    return new Response(PNG, { headers });
+    return new Response(d.body, { headers });
 } }).still;
 const run = {
     get: async (_t, id) => ({ id, kind: 'browser', state: desk(id).ended ? 'ended' : 'running', usage: { desk_seconds: 1 } }),
@@ -121,6 +123,39 @@ test('the live screen draws only new frames and says when the desk is blank', { 
         await new Promise((r) => setTimeout(r, 3000));
         const after = await late.screen();
         assert.equal(after.draws, 1, 'the late picture is not drawn'); assert.equal(after.say, 'This computer has stopped.'); assert.equal(after.imgHidden, true);
+    } finally {
+        try { await browser.close(); }
+        finally { server.closeAllConnections(); await new Promise((r) => server.close(r)); fs.rmSync(tmpDir, { recursive: true, force: true }); }
+    }
+});
+
+// A desk's count starts again when its Link restarts, the desk is dropped from the Link's memory (32 desks) or the
+// session moves to another machine: the same seq then names a different picture, and must be drawn.
+test('a desk whose count started again is drawn, though the seq is the one on screen', { skip: process.env.OV_SKIP_BROWSER === '1' || !h.findChrome(), timeout: 60000 }, async () => {
+    const server = http.createServer(createApp({ config, sso, run }).app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'computer-frames-'));
+    const browser = await h.launch({ tmpDir });
+    try {
+        // A white first picture, then the Link restarts while the page loads: its first picture is seq 1 again.
+        const a = desk('ses_reset_blank');
+        a.headers = { 'x-ov-frame-seq': '1', 'x-ov-frame-blank': 'true' };
+        const blank = await open(browser, base, { id: 'ses_reset_blank', width: 390, theme: 'vibe' });
+        await blank.until((x) => x.say === BLANK && x.imgHidden && x.draws === 1);
+        a.body = WIDE; a.headers = { 'x-ov-frame-seq': '1', 'x-ov-frame-blank': 'false' };
+        const loaded = await blank.until((x) => !x.imgHidden && !x.waitShown && x.width === 2);
+        assert.equal(loaded.draws, 2, 'the new picture is drawn once');
+        await blank.polls(2);
+        assert.equal((await blank.screen()).draws, 2, 'and the same seq and picture is still not drawn again');
+        // Real content at seq 1, then the session moves and the new desk's seq 1 is another page.
+        const b = desk('ses_reset_content');
+        b.headers = { 'x-ov-frame-seq': '1', 'x-ov-frame-blank': 'false' };
+        const moved = await open(browser, base, { id: 'ses_reset_content', width: 1280, theme: 'cloud' });
+        await moved.until((x) => !x.imgHidden && x.width === 1 && x.draws === 1);
+        b.body = WIDE;
+        const now = await moved.until((x) => !x.imgHidden && x.width === 2);
+        assert.equal(now.draws, 2, 'the other page at the same seq is drawn once');
     } finally {
         try { await browser.close(); }
         finally { server.closeAllConnections(); await new Promise((r) => server.close(r)); fs.rmSync(tmpDir, { recursive: true, force: true }); }
