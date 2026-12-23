@@ -30,11 +30,24 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     // Plan 282: two machines of yours with the same name look alike in the picker, so the row you tap could be the other one.
     // Such a machine is never picked (not by a tap, not by ?where=, not by /start) until one is renamed in OpenVibe.Link.
     // Names that look the same are the same name: Unicode-equivalent spellings (an "é" as one code point or as "e" plus a
-    // combining accent, a full-width letter), invisible format characters, case and runs of spaces all fold together.
-    const nameKey = (x) => String((x && x.name) || '').normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase().normalize('NFKC');
-    const sharesName = (x, mine) => { const k = nameKey(x); return !!k && (mine || []).filter((y) => nameKey(y) === k).length > 1; };
+    // combining accent, a full-width letter), marks that draw nothing (format and control characters, the combining
+    // grapheme joiner, variation selectors, the Hangul filler), case and runs of spaces all fold together. A name of only
+    // such marks is no name: the machine is shown and compared by its id, as a machine with no name is.
+    const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+    const fold = (v) => String(v || '').normalize('NFKC').replace(UNSEEN, '').replace(/\s+/g, ' ').trim().toLowerCase().normalize('NFKC');
+    const labelOf = (x) => (fold(x.name) ? x.name : String(x.id));
+    const namedOf = (x) => !!(x && fold(x.name));
+    // How many of yours carry each name, counted once for the list: a row looks its name up, never the whole list again.
+    const counted = new WeakMap();
+    const countsOf = (mine) => {
+        const list = mine || [];
+        let c = counted.get(list);
+        if (!c) { c = new Map(); for (const y of list) { if (!y) continue; const k = fold(labelOf(y)); c.set(k, (c.get(k) || 0) + 1); } counted.set(list, c); }
+        return c;
+    };
+    const sharesName = (x, mine) => { const k = fold(labelOf(x)); return !!k && (countsOf(mine).get(k) || 0) > 1; };
     // A machine whose name another of yours shares is told apart by its id's end, wherever it is named.
-    const shownName = (x, mine) => (x.name && sharesName(x, mine) ? `${x.name} …${String(x.id).slice(-4).toUpperCase()}` : x.name || x.id);
+    const shownName = (x, mine) => (sharesName(x, mine) ? `${labelOf(x)} …${String(x.id).slice(-4).toUpperCase()}` : labelOf(x));
     const RENAME_LINK = 'https://openvibe.link';
     // Choices as rows you tap, never a native select (UI note #474, 12-11: at 390 px the select cut the price to "10¢ an
     // hour l…"): each row names the place and says its price on its own line, so nothing is cut.
@@ -46,14 +59,14 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     // Never select hosted placement on behalf of the user, even if their host is unavailable.
     const whereSelect = (k, mine, hour, chosen = '') => `<fieldset class="pick"><legend>Where it runs</legend>${pickRow('where', 'openvibe', 'OpenVibe\'s machines', pickText(hour, config), { required: true })}${hostsOf(mine).map((x) => sharesName(x, mine)
         ? pickRow('where', x.id, shownName(x, mine), 'same name as another machine', { disabled: true })
-        : pickRow('where', x.id, x.name || x.id, x.online ? 'free' : 'free · offline', { checked: x.online && x.id === chosen, disabled: !x.online })).join('')}${notHostsOf(mine).map((x) => pickRow('where', x.id, x.name || x.id, 'does not run computers yet', { disabled: true })).join('')}${notHostsOf(mine).length ? `<p class="fine-print pick-why">A machine of yours runs computers once its Link is installed as a desk host (Linux). <a href="${DESK_HOST_DOC}">How to set it up</a></p>` : ''}${hostsOf(mine).some((x) => sharesName(x, mine)) ? `<p class="fine-print pick-why">Two of your machines have the same name, so we cannot tell which one you mean. Give one a new name to pick it. <a href="${RENAME_LINK}">Rename in OpenVibe.Link</a></p>` : ''}</fieldset>`;
+        : pickRow('where', x.id, labelOf(x), x.online ? 'free' : 'free · offline', { checked: x.online && x.id === chosen, disabled: !x.online })).join('')}${notHostsOf(mine).map((x) => pickRow('where', x.id, labelOf(x), 'does not run computers yet', { disabled: true })).join('')}${notHostsOf(mine).length ? `<p class="fine-print pick-why">A machine of yours runs computers once its Link is installed as a desk host (Linux). <a href="${DESK_HOST_DOC}">How to set it up</a></p>` : ''}${hostsOf(mine).some((x) => sharesName(x, mine)) ? `<p class="fine-print pick-why">Two of your machines have the same name, so we cannot tell which one you mean. Give one a new name to pick it. <a href="${RENAME_LINK}">Rename in OpenVibe.Link</a></p>` : ''}</fieldset>`;
     const card = (k, template, where) => `<article class="kind-card kind-card--ready"><span class="eyebrow">${esc(k.badge)}</span><h3>${esc(k.name)}</h3><p>${esc(k.for)}</p><p class="runs">Runs on ${esc(k.runs)}</p><form method="post" action="/start"><input type="hidden" name="kind" value="${esc(k.id)}"><fieldset class="pick pick--chips"><legend>Start from template</legend>${pickRow('template', 'browser', 'Browser', '', { checked: template === 'browser' })}${pickRow('template', 'throwaway', 'Throwaway', '', { checked: template === 'throwaway' })}${pickRow('template', 'kept-browser', 'Kept browser', 'not available yet', { disabled: true })}</fieldset>${where}<button class="button-primary" type="submit">${where ? `Start a ${esc(k.name.toLowerCase())}` : 'Sign in to choose where it runs'}</button></form></article>`;
     const soon = (k) => `<li class="kind-soon"><b>${esc(k.name)}</b><span>${esc(k.for)}</span><small>${esc(k.runs.replace(/\.$/, ''))}</small></li>`;
     const machineLabel = (id, mine) => {
         if (!id) return '';
         const m = (mine || []).find((x) => x && x.id === id);
         const raw = String(id);
-        if (m && m.name) return shownName(m, mine);
+        if (namedOf(m)) return shownName(m, mine);
         return raw.startsWith('dev_') ? `Link machine …${raw.slice(-4).toUpperCase()}` : raw;
     };
     const whenText = (v) => {
