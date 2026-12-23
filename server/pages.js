@@ -33,21 +33,33 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     // combining accent, a full-width letter), marks that draw nothing (format and control characters, the combining
     // grapheme joiner, variation selectors, the Hangul filler), case and runs of spaces all fold together. A name of only
     // such marks is no name: the machine is shown and compared by its id, as a machine with no name is.
+    // A blank that still takes room (the braille blank, the Hangul fillers) reads as a space, never as nothing.
+    // Bidi controls do draw something: they turn the letters around ("\u202Ecba" reads "abc"), so a name is shown without
+    // them, and what you read is what is compared.
     const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
-    const fold = (v) => String(v || '').normalize('NFKC').replace(UNSEEN, '').replace(/\s+/g, ' ').trim().toLowerCase().normalize('NFKC');
-    const labelOf = (x) => (fold(x.name) ? x.name : String(x.id));
+    const BLANK = /[\u115F\u1160\u2800\u3164\uFFA0]/gu;
+    const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+    const fold = (v) => String(v || '').normalize('NFKC').replace(BLANK, ' ').replace(UNSEEN, '').replace(/\s+/g, ' ').trim().toLowerCase().normalize('NFKC');
+    const labelOf = (x) => (fold(x.name) ? String(x.name).replace(BIDI, '') : String(x.id));
     const namedOf = (x) => !!(x && fold(x.name));
-    // How many of yours carry each name, counted once for the list: a row looks its name up, never the whole list again.
-    const counted = new WeakMap();
-    const countsOf = (mine) => {
+    // Which of yours carry each name, gathered once for the list: a row looks its name up, never the whole list again.
+    const grouped = new WeakMap();
+    const groupsOf = (mine) => {
         const list = mine || [];
-        let c = counted.get(list);
-        if (!c) { c = new Map(); for (const y of list) { if (!y) continue; const k = fold(labelOf(y)); c.set(k, (c.get(k) || 0) + 1); } counted.set(list, c); }
-        return c;
+        let g = grouped.get(list);
+        if (!g) { g = new Map(); for (const y of list) { if (!y) continue; const k = fold(labelOf(y)); if (!g.has(k)) g.set(k, []); g.get(k).push(String(y.id)); } grouped.set(list, g); }
+        return g;
     };
-    const sharesName = (x, mine) => { const k = fold(labelOf(x)); return !!k && (countsOf(mine).get(k) || 0) > 1; };
-    // A machine whose name another of yours shares is told apart by its id's end, wherever it is named.
-    const shownName = (x, mine) => (sharesName(x, mine) ? `${labelOf(x)} …${String(x.id).slice(-4).toUpperCase()}` : labelOf(x));
+    const sharersOf = (x, mine) => { const k = fold(labelOf(x)); return k ? groupsOf(mine).get(k) || [] : []; };
+    const sharesName = (x, mine) => sharersOf(x, mine).length > 1;
+    // A machine whose name another of yours shares is told apart by its id's end, wherever it is named: four characters,
+    // more when another machine of that name ends the same way.
+    const tailOf = (x, mine) => {
+        const id = String(x.id); const others = sharersOf(x, mine).filter((o) => o !== id);
+        for (let n = 4; n < id.length; n += 1) { const t = id.slice(-n).toUpperCase(); if (!others.some((o) => o.slice(-n).toUpperCase() === t)) return t; }
+        return id;
+    };
+    const shownName = (x, mine) => (sharesName(x, mine) ? `${labelOf(x)} …${tailOf(x, mine)}` : labelOf(x));
     const RENAME_LINK = 'https://openvibe.link';
     // Choices as rows you tap, never a native select (UI note #474, 12-11: at 390 px the select cut the price to "10¢ an
     // hour l…"): each row names the place and says its price on its own line, so nothing is cut.

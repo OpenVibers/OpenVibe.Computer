@@ -351,6 +351,47 @@ test('invisible marks never make two names look different, and a name of only in
     assert.equal(started[0].machine, 'dev_1x11');
 });
 
+test('a blank that takes room is a space, bidi controls never turn a name into another, and ids that end alike still tell two machines apart (plan 282)', async (t) => {
+    const H = (id, name) => ({ id, name, online: true, roles: ['desks.host'] });
+    const rowRe = (id) => new RegExp(`<label class="pick-row( is-off)?"><input class="pick-in" type="radio" name="where" value="${id}"[^>]*><span class="pick-body"><b>([^<]*)</b><small>([^<]*)</small>`);
+    const look = async (mine, sessions = []) => {
+        const started = [];
+        const run = { list: async () => ({ sessions }), create: async (_tok, body) => { started.push(body); return { id: 'ses_new' }; } };
+        const s = await serve({ run, machines: { list: async () => ({ machines: mine }) } });
+        try {
+            const html = await fetch(`${s.base}/`, { headers: { cookie: 'ov_token=person-a' } }).then((r) => r.text());
+            const starts = [];
+            for (const x of mine) starts.push((await fetch(`${s.base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'ov_token=person-a' }, body: new URLSearchParams({ kind: 'browser', template: 'browser', where: x.id }) })).status);
+            return { html, starts, started };
+        } finally { await s.close(); }
+    };
+    // The braille blank draws an empty cell: "Laptop\u2800" reads "Laptop", and "Lap\u2800top" reads "Lap top".
+    for (const [a, b] of [['Laptop', 'Laptop\u2800'], ['Lap top', 'Lap\u2800top'], ['Lap top', 'Lap\uFFA0top']]) {
+        const mine = [H('dev_01AAAA', a), H('dev_01BBBB', b)];
+        const { html, starts, started } = await look(mine);
+        for (const x of mine) assert.equal(html.match(rowRe(x.id))?.[3], 'same name as another machine', `${JSON.stringify(b)}: ${x.id} is not pickable`);
+        assert.deepEqual(starts, [409, 409], `${JSON.stringify(b)}: /start refuses both`);
+        assert.equal(started.length, 0);
+    }
+    const blanks = await look([H('dev_01AAAA', '\u2800'), H('dev_01BBBB', '\u2800\u2800')]);
+    assert.equal(blanks.html.match(rowRe('dev_01AAAA'))?.[2], 'dev_01AAAA', 'a name of only blanks is no name: the row names the id');
+    // A right-to-left override shows "\u202Ecba" as "abc": the row shows the name without it, so it reads "cba".
+    const bidi = await look([H('dev_01AAAA', 'abc'), H('dev_01BBBB', '\u202Ecba'), H('dev_01CCCC', 'x\u2066y\u2069z')], [{ id: 'ses_1', kind: 'browser', state: 'running', placement: { machine: 'dev_01BBBB' } }]);
+    assert.equal(bidi.html.match(rowRe('dev_01BBBB'))?.[2], 'cba', 'the row draws the letters in the order they are compared');
+    assert.equal(bidi.html.match(rowRe('dev_01CCCC'))?.[2], 'xyz');
+    assert.doesNotMatch(bidi.html, /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/, 'no bidi control reaches the page from a machine name');
+    assert.match(bidi.html, /on cba · /, 'your computers: the same reading');
+    // Two machines called Laptop whose ids end in the same four characters: each label still differs.
+    const ends = await look([H('dev_01HXAAAB12', 'Laptop'), H('dev_01HXBBAB12', 'Laptop'), H('dev_01HXCCCD34', 'Laptop')], [
+        { id: 'ses_1', kind: 'browser', state: 'running', placement: { machine: 'dev_01HXAAAB12' } },
+        { id: 'ses_2', kind: 'browser', state: 'running', placement: { machine: 'dev_01HXBBAB12' } },
+    ]);
+    const shown = ['dev_01HXAAAB12', 'dev_01HXBBAB12', 'dev_01HXCCCD34'].map((id) => ends.html.match(rowRe(id))?.[2]);
+    assert.deepEqual(shown, ['Laptop …AAB12', 'Laptop …BAB12', 'Laptop …CD34'], 'the id\'s end grows only as far as it must');
+    assert.match(ends.html, /on Laptop …AAB12 · /);
+    assert.match(ends.html, /on Laptop …BAB12 · /);
+});
+
 test('the picker reads each machine\'s name a few times, not once for every other machine (plan 282)', async (t) => {
     let reads = 0;
     const mine = Array.from({ length: 300 }, (_, i) => {
