@@ -41,7 +41,10 @@ function createMachinesClient({ baseUrl, fetchImpl = globalThis.fetch, timeoutMs
         } catch { return null; }
     }
     async function nodes() {
-        if (now() - shared.at < nodesTtlMs) return shared.value;
+        // A wall clock set back (NTP, a resumed VM) makes the age negative: that reading is read again, not kept until
+        // the clock catches up with it.
+        const age = now() - shared.at;
+        if (age >= 0 && age < nodesTtlMs) return shared.value;
         shared.inflight = shared.inflight || readNodes().then((value) => { shared = { at: now(), value, inflight: null }; return value; });
         return shared.inflight;
     }

@@ -42,6 +42,19 @@ test('the client reads the public node list with no token, at most every 30 s, a
     assert.equal(seen.length, 2);
 });
 
+test('a clock set back does not keep an old node reading past its 30 s', async () => {
+    let clock = 10_000_000; let answer = { nodes: [official(false)] }; let reads = 0;
+    const fetchImpl = async () => { reads++; return { ok: true, status: 200, json: async () => answer }; };
+    const c = createMachinesClient({ baseUrl: 'https://openvibe.bot', fetchImpl, now: () => clock });
+    assert.equal(hostedOpen(hostedOf(await c.nodes())), false, 'none online when first read');
+    answer = { nodes: [official(true)] };
+    clock -= 3_600_000;   // the wall clock steps back an hour
+    assert.equal(hostedOpen(hostedOf(await c.nodes())), true, 'read again, not "none online" for the next hour');
+    assert.equal(reads, 2);
+    await c.nodes();
+    assert.equal(reads, 2, 'the new reading is kept for its 30 s');
+});
+
 function fakeSso() {
     return {
         router: () => express.Router(),
