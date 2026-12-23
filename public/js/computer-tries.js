@@ -14,9 +14,14 @@
     var list = box.querySelector('[data-tries-list]');
     var note = box.querySelector('[data-tries-note]');
     var partialNote = box.getAttribute('data-partial-note') || '';
+    var unlistedNote = box.getAttribute('data-unlisted-note') || '';
     var words = {};
     try { words = JSON.parse(box.getAttribute('data-end-words') || '{}') || {}; } catch (e) { words = {}; }
     var loading = false, again = false;
+    // Ended is final in Run: once this computer is known to have ended, an answer read before it ended (one still in
+    // flight when it did) cannot bring back "running".
+    var mineCell = list.querySelector('[data-current] [data-try-state]');
+    var ended = !!mineCell && mineCell.textContent === 'ended';
 
     function label(a, attempts, complete) {
         if (complete && a.n) return a.current ? 'Try ' + a.n + ' · this one' : 'Try ' + a.n;
@@ -47,12 +52,19 @@
         return li;
     }
     function draw(t) {
-        var attempts = t.attempts, complete = t.complete === true, me = null;
+        var complete = t.complete === true, me = null;
+        var attempts = t.attempts.map(function (a) {
+            if (!a.current) return a;
+            if (a.state === 'ended') { ended = true; return a; }
+            return ended ? Object.assign({}, a, { state: 'ended', end_reason: null }) : a;
+        });
         for (var i = 0; i < attempts.length; i += 1) if (attempts[i].current) me = attempts[i];
         heading.textContent = complete && me && me.n ? 'Try ' + me.n + ' of ' + attempts.length : 'Tries at this task';
         list.replaceChildren.apply(list, attempts.map(function (a) { return row(a, attempts, complete); }));
-        note.hidden = complete;
-        note.textContent = complete ? '' : partialNote;
+        // Only a list Run gave was searched: one it could not give is said as such, as the page first said it.
+        var said = t.listed === false ? unlistedNote : complete ? '' : partialNote;
+        note.hidden = !said;
+        note.textContent = said;
     }
     function stale() {
         note.hidden = false;
@@ -61,7 +73,8 @@
     // This computer's own row follows the header at once; the rest follows the next answer.
     function mine(state) {
         var cell = list.querySelector('[data-current] [data-try-state]');
-        if (!cell || !state) return;
+        if (!cell || !state || (ended && state !== 'ended')) return;
+        if (state === 'ended') ended = true;
         cell.textContent = state;
         cell.className = 'status is-' + state;
         var end = list.querySelector('[data-current] [data-try-end]');

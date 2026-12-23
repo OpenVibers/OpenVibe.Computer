@@ -60,6 +60,17 @@ test('attemptsOf keeps one task across its tries, oldest first, and nothing else
     assert.deepEqual(alone.attempts.map((a) => [a.n, a.id]), [[null, ses(3)]], 'no list: this try alone, never a count');
 });
 
+test('a try Run has already ended stays ended when the two reads of it disagree (ended is final)', () => {
+    // Run's get said running; its list, read a moment later, has the same computer ended: the later, final word wins,
+    // whichever read it came in.
+    const running = { id: ses(2), kind: 'browser', state: 'running', task_id: TASK, end: null };
+    const ended = { ...running, state: 'ended', end: { reason: 'ttl', detail: null } };
+    const got = attemptsOf(running, { sessions: [ended], next_cursor: null });
+    assert.deepEqual(got.attempts, [{ n: 1, id: ses(2), state: 'ended', end_reason: 'ttl', current: true }]);
+    const back = attemptsOf(ended, { sessions: [running], next_cursor: null });
+    assert.deepEqual(back.attempts, [{ n: 1, id: ses(2), state: 'ended', end_reason: 'ttl', current: true }], 'a list read before it ended cannot bring it back');
+});
+
 test('tryLabel numbers a try only when every try is known, and otherwise places it from this one', () => {
     const all = attemptsOf(SESSIONS[2], { sessions: SESSIONS, next_cursor: null });
     assert.deepEqual(all.attempts.map((a) => tryLabel(a, all.attempts, all.complete)), ['Try 1', 'Try 2 · this one', 'Try 3']);

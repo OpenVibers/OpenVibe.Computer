@@ -22,8 +22,12 @@ function attemptsOf(session, list) {
     const task = session && TASK_ID.test(String(session.task_id || '')) ? session.task_id : null;
     if (!task) return null;
     const found = new Map();
+    // Two reads of one session (Run's get, then its list a moment later) can disagree when it ends between them. Ended is
+    // final in Run (run.session@1 never leaves it), so a copy that says ended wins over one that does not.
     for (const s of [session, ...((list && Array.isArray(list.sessions)) ? list.sessions : [])]) {
-        if (s && s.task_id === task && typeof s.id === 'string' && !found.has(s.id)) found.set(s.id, s);
+        if (!s || s.task_id !== task || typeof s.id !== 'string') continue;
+        const had = found.get(s.id);
+        if (!had || (had.state !== 'ended' && s.state === 'ended')) found.set(s.id, s);
     }
     const listed = !!list && Array.isArray(list.sessions);
     const complete = listed && !list.next_cursor;
