@@ -153,3 +153,39 @@ test('GET /attempts numbers no try when Run has more pages', async (t) => {
     assert.equal(body.complete, false);
     assert.deepEqual(body.attempts.map((a) => [a.n, a.id, a.current]), [[null, ses(1), false], [null, ses(3), true], [null, ses(5), false]]);
 });
+
+test('a Run list that does not answer cannot hold the computer page: it renders with this try alone, and the read is dropped', async (t) => {
+    // A real Run client against a stand-in Run that answers this computer at once and never answers its list.
+    let listClosed; const dropped = new Promise((r) => { listClosed = r; });
+    const upstream = http.createServer((req, res) => {
+        if (req.url.startsWith('/api/v1/sessions?')) { req.on('close', listClosed); return; }
+        res.setHeader('content-type', 'application/json');
+        if (req.url === `/api/v1/sessions/${ses(3)}`) return res.end(JSON.stringify(SESSIONS[2]));
+        if (req.url.endsWith('/control')) return res.end('{"lease":null}');
+        if (req.url.endsWith('/timeline')) return res.end('{"actions":[]}');
+        return res.end('{}');
+    });
+    await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+    t.after(() => { upstream.closeAllConnections(); return new Promise((r) => upstream.close(r)); });
+    const { app } = createApp({ config: { ...config, runUrl: `http://127.0.0.1:${upstream.address().port}`, triesListWaitMs: 50 }, sso, machines: { list: async () => ({ machines: [] }) }, prices: { hourNano: async () => null } });
+    const server = http.createServer(app); await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    t.after(() => new Promise((r) => server.close(r)));
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/computers/${ses(3)}`, { headers: { cookie: 'ov_token=person-a' }, signal: AbortSignal.timeout(5000) });
+    assert.equal(res.status, 200, 'the page renders without the list');
+    const html = await res.text();
+    assert.match(html, /Stop computer/);
+    assert.match(tries(html), /<strong>This try<\/strong>/);
+    assert.match(html, /<p class="fine-print" data-tries-note aria-live="polite">Your other computers could not be read just now, so only this try is shown\.<\/p>/);
+    await dropped; // the held list request is closed by Computer, not left open
+});
+
+test('GET /attempts answers 502 when Run\'s answer is not this computer, never "no task"', async (t) => {
+    for (const answer of [{}, { ...SESSIONS[3] }]) {
+        const run = { ...fakeRun(), get: async () => answer };
+        const s = await serve(run);
+        const res = await fetch(`${s.base}/api/v1/computers/${ses(3)}/attempts`, { headers: { authorization: 'Bearer token-a' } });
+        await s.close();
+        assert.equal(res.status, 502, JSON.stringify(answer));
+        assert.equal((await res.json()).code, 'computer.run_bad_answer');
+    }
+});

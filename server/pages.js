@@ -26,6 +26,15 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
     const viewerOf = (req) => (req.user ? { ...req.user, kind: 'user' } : { kind: 'anonymous' });
     const tokenOf = (req) => sso.extractToken(req);
     const actorUrl = (config && config.actorUrl) || 'https://openvibe.actor';
+    // The other tries are extra: a list Run is slow to give must not hold the page (its screen and Stop button) with it.
+    // After this long the read is dropped and the page shows this try alone, as when the list fails.
+    const listWaitMs = Number(config && config.triesListWaitMs) || 3000;
+    const listWithin = (token) => new Promise((resolve) => {
+        const stop = new AbortController();
+        const timer = setTimeout(() => { stop.abort(); resolve(null); }, listWaitMs);
+        Promise.resolve().then(() => run.list(token, LIST_QUERY, { signal: stop.signal }))
+            .then((list) => { clearTimeout(timer); resolve(list); }, () => { clearTimeout(timer); resolve(null); });
+    });
     // Where it runs (12-08 walk: the form offered a template and no machine): OpenVibe's machines at the hour's price, or one
     // of your own Link machines that hosts desks, free. An offline machine is listed but cannot be picked.
     const hostsOf = (mine) => (mine || []).filter((x) => Array.isArray(x.roles) && x.roles.includes('desks.host'));
@@ -172,7 +181,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
             const session = await run.get(tokenOf(req), req.params.id);
             const [control, timeline, snapshot] = await Promise.all([run.control(tokenOf(req), session.id), run.timeline(tokenOf(req), session.id), run.snapshot(tokenOf(req), session.id)]);
             // The other tries at the same task (plan 283), from the person's own list; without the list, this try alone.
-            const task = session.task_id ? attemptsOf(session, await run.list(tokenOf(req), LIST_QUERY).catch(() => null)) : null;
+            const task = session.task_id ? attemptsOf(session, await listWithin(tokenOf(req))) : null;
             const presence = controlDisplay(control.lease);
             const actions = (timeline.actions || []).map((a) => `<li><strong>${esc(a.action || a.kind)}</strong><span>${esc(a.actor.kind)} · ${esc(a.result)}${a.code ? ` · ${esc(a.code)}` : ''}</span><time>${esc(a.at)}</time></li>`).join('');
             const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine ? machineLabel(session.placement.machine, null) : 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p></section>

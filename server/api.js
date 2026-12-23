@@ -45,6 +45,8 @@ function createApi({ run, sso, machines = null }) {
         res.set('Cache-Control', 'private, no-store');
         const t = token(req, res); if (!t) return;
         const session = await run.get(t, req.params.id);
+        // An answer that is not this computer (an empty or foreign body with a 200) is a failed read, never "no task".
+        if (!session || typeof session !== 'object' || session.id !== req.params.id) throw Object.assign(new Error('Run did not answer with this computer'), { status: 502, code: 'computer.run_bad_answer' });
         const task = session.task_id ? attemptsOf(session, await run.list(t, LIST_QUERY)) : null;
         res.json(task || { task_id: null, complete: true, listed: true, attempts: [] });
     }));
