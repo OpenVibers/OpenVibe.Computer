@@ -24,12 +24,15 @@
     var machineWord = document.querySelector('[data-live-machine]');
     var timelineList = document.querySelector('[data-live-timeline]');
     var timelineEmpty = document.querySelector('[data-live-timeline-empty]');
+    // Plan 285: "its machine is offline, Run has not seen it stop" is drawn at load; once Run says ended it is not true.
+    var hostOff = document.querySelector('[data-host-off]');
     var lastCheck = 0;
 
     function header(s) {
         if (stateWord && s.state) stateWord.textContent = s.state;
         if (usedWord && s.usage && s.usage.desk_seconds != null) usedWord.textContent = String(s.usage.desk_seconds);
         if (machineWord && s.placement && s.placement.machine) machineWord.textContent = s.placement.machine;
+        if (hostOff && s.state === 'ended') hostOff.hidden = true;
     }
 
     var holderWord = document.querySelector('[data-control-holder]');

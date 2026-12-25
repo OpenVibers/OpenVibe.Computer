@@ -24,7 +24,8 @@ async function serve(opts) {
 test('home renders signed out and signed in; sign-in and computer controls are visible', async (t) => {
     const calls = [];
     const run = { list: async (token) => { calls.push(['list', token]); return { sessions: [{ id: 'ses_a', kind: 'browser', state: 'running', created_at: '2026-12-17T09:05:00.000Z', usage: { desk_seconds: 12 } }, { id: 'ses_b', kind: 'browser', state: 'ended', created_at: '2026-12-17T09:06:00.000Z', ended_at: '2026-12-17T09:07:00.000Z', usage: { desk_seconds: 60 } }] }; }, get: async (token, id) => { calls.push(['get', token, id]); return { id, kind: 'browser', state: 'running', usage: { desk_seconds: 12 } }; }, control: async () => ({ lease: { holder: { kind: 'person', subject: 'usr_a' }, seq: 1 } }), timeline: async () => ({ actions: [] }), snapshot: async () => ({ available: false, message: 'Snapshots are not available on this machine.' }), stop: async () => ({}), take: async () => ({}) };
-    const s = await serve({ run }); t.after(s.close);
+    // A registry stand-in, not the real one: the start form reads the public node list from it (plan 49).
+    const s = await serve({ run, machines: { list: async () => { throw new Error('away'); } } }); t.after(s.close);
     const guest = await fetch(s.base); assert.equal(guest.status, 200); assert.match(await guest.text(), /Sign in with OpenVibe/);
     const home = await fetch(s.base, { headers: { cookie: 'ov_token=person-a' } }); const html = await home.text();
     assert.match(html, /<script type="application\/ld\+json">[^<]*"@type":"WebSite"/, 'the home carries the site entity for search engines');
@@ -124,7 +125,7 @@ test('Templates keeps the choice through sign-in and requires placement before R
 
 test('starting from the home page is a signed-in POST to Run', async (t) => {
     const calls = []; const run = { create: async (token, body) => { calls.push([token, body]); return { id: 'ses_started' }; } };
-    const s = await serve({ run }); t.after(s.close);
+    const s = await serve({ run, machines: { list: async () => ({ machines: [] }) } }); t.after(s.close);
     const guest = await fetch(`${s.base}/start`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'kind=browser', redirect: 'manual' });
     assert.equal(guest.status, 303); assert.match(guest.headers.get('location'), /auth\/login/); assert.equal(calls.length, 0);
     const signed = await fetch(`${s.base}/start`, { method: 'POST', headers: { cookie: 'ov_token=person-a', 'content-type': 'application/x-www-form-urlencoded' }, body: 'kind=browser&where=openvibe', redirect: 'manual' });
