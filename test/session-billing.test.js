@@ -110,3 +110,18 @@ test('a held desktop whose machine is offline shows the hold and the offline not
     assert.equal(lineOf(ended).text, 'Charged 3¢ for 18 min.');
     assert.doesNotMatch(ended, /data-host-off/, 'an ended computer has no offline note');
 });
+
+// Main's task tries (plan 283, #295) close the same page: a held desktop that an Actor task asked for shows its charge
+// line in the intro and every try at the task below, each from its own source.
+test('a held desktop of a task shows the hold and the tries at its task together', async (t) => {
+    const task = `tsk_01JF${'A'.repeat(22)}`;
+    const mine = { ...desktop('running', money('held')), task_id: task, end: null };
+    const earlier = { id: 'ses_a', kind: 'desktop', state: 'ended', task_id: task, end: { reason: 'idle', detail: null } };
+    const s = await serve([mine, earlier], { config: { actorUrl: 'https://openvibe.actor' } }); t.after(s.close);
+    const page = await s.page(mine);
+    assert.deepEqual(lineOf(page), { hidden: false, text: 'Held up to 10¢ (10¢ an hour). You pay only for the minutes it runs.' });
+    assert.match(page, /data-live-billing>[^<]*<\/p>[\s\S]*<section class="timeline task-tries" data-task="tsk_01JFA{22}"/, 'the tries follow the charge line');
+    assert.match(page, /<h2 data-tries-heading>Try 2 of 2<\/h2>/);
+    assert.match(page, /<script src="\/js\/billing-words\.js\?v=[0-9a-f]{12}" defer><\/script>/);
+    assert.match(page, /<script src="\/js\/computer-tries\.js\?v=[0-9a-f]{12}" defer><\/script>/);
+});
