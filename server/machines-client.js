@@ -5,10 +5,11 @@
  * front door now, and every call carries the person's own token, so Bot answers exactly what it answers them.
  *
  *   list(token)                         → { machines: [machine] }
- *   get(token, id)                      → { machine }
+ *   get(token, id)                      → { machine }   (only the person's own machines; any other is 404)
  *   desks(token, id), shares(token, id)
  *   leaseCreate(token, id, body), leaseGet(token, id, desk), leaseCommand(token, id, desk, body), leaseEnd(token, id, desk)
- *   nodes()                             → Bot's public GET /nodes (the machines that serve other people), or null
+ *   nodes()                             → Bot's public GET /nodes { nodes: [{ id, official, online, … }] } (the machines that
+ *                                         serve other people: official ones by id, a community one never named), or null
  *
  * nodes() carries no token: the list is public (official machines by name, community ones unnamed). It is read at most
  * every nodesTtlMs (Bot caches it 30 s too); a failed read is null for that while, never an old answer.

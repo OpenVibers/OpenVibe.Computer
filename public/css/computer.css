@@ -88,3 +88,7 @@ html[data-ov-motion="off"] .pick-body,html[data-ov-motion="off"] .pick-body::bef
 .harness.is-unconfirmed .harness-badge{border-style:dashed}
 .harness-fix{justify-self:start}
 @media (pointer: coarse){.harness-fix{display:inline-flex;align-items:center;min-height:44px}}
+/* A computer Run still counts as open on a machine that is offline (plan 285): the note sits under its row, full width. */
+.host-off{margin:0;padding:8px 12px;border-left:3px solid var(--warning,var(--accent));border-radius:8px;background:color-mix(in srgb,var(--warning,var(--accent)) 10%,transparent);color:var(--warning-text,var(--ink));font-size:.88rem;line-height:1.45;overflow-wrap:anywhere}
+.computer-list li>.host-off{grid-column:1/-1}
+.page-intro .host-off{max-width:660px;font-size:.95rem;color:var(--warning-text,var(--ink))}

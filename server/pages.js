@@ -7,6 +7,7 @@ const { send } = require('./layout');
 const { priceText, kinds, templates, priceLine, cloudNow, pickText, pricingDescription } = require('./product');
 const { harnessesOf } = require('./harness-ready');
 const { hostedOf, hostedOpen } = require('./hosted-ready');
+const { hostOffline, machineOf, nodeOf } = require('./host-offline');
 
 const fs = require('fs');
 const path = require('path');
@@ -17,8 +18,19 @@ const DESK_HOST_DOC = 'https://github.com/OpenVibers/OpenVibe.Link/blob/main/doc
 // Where a person installs or signs in a coding agent on their machines (OpenVibe.Codes' Agents page).
 const CODES_AGENTS = 'https://openvibe.codes/agents';
 
-function createPages({ config, run, sso, machines = null, prices = null }) {
+function createPages({ config, run, sso, machines = null, prices = null, noteWaitMs = 1500 }) {
     const r = express.Router();
+    // Plan 285: the offline note is extra. Its lookup never holds the page longer than noteWaitMs, and a lookup that fails
+    // or is late is "not known" (no note), never "offline".
+    const within = (p, ms = noteWaitMs) => new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), ms);
+        Promise.resolve(p).then((v) => { clearTimeout(timer); resolve(v || null); }, () => { clearTimeout(timer); resolve(null); });
+    });
+    const isOpen = (s) => s && (s.state === 'starting' || s.state === 'running') && s.placement && s.placement.machine;
+    // Bot's public /nodes (main's nodesOf below, one cached read): the official machines, for a computer on one of OpenVibe's
+    // machines (Bot's /machines answers only yours). An answer that is not a list is "not known".
+    const listOf = (answer) => (answer && Array.isArray(answer.nodes) ? answer.nodes : null);
+    const charging = () => !!(config && config.charging);
     // openvibe-sdk/sso gives the person's claims and no `kind`: asking for kind 'user' made every signed-in person a guest here, so nobody could start a
     // computer, and Sign in led back to the same page (found 2026-12-07; the tests' stand-in had set the kind itself).
     const viewerOf = (req) => (req.user ? { ...req.user, kind: 'user' } : { kind: 'anonymous' });
@@ -63,7 +75,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         return Number.isNaN(d.getTime()) ? '' : `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
     };
     r.get('/', async (req, res) => {
-        const viewer = viewerOf(req); let sessions = []; let mine = null; let hosted = null;
+        const viewer = viewerOf(req); let sessions = []; let mine = null; let hosted = null; let nodes = null;
         const template = availableTemplate(req.query.template) ? req.query.template : 'browser';
         if (viewer.kind === 'user') {
             const t = tokenOf(req);
@@ -73,6 +85,8 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
                 nodesOf(),
             ]);
             sessions = s; mine = ms; hosted = hostedOf(ns);
+            // Plan 285: a computer on OpenVibe's machine is matched in the same /nodes answer the start form read; no call of its own.
+            nodes = listOf(ns);
         }
         const hour = prices ? await prices.hourNano() : null;
         // A computer is told apart by where it runs and how long it has been used, never by its raw ses_ id (12-16, UI note
@@ -89,7 +103,9 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         const computerRows = sessions.map((s) => {
             const ended = s.state === 'ended';
             const name = `<strong>${esc(s.kind === 'browser' ? 'Browser computer' : s.kind)}</strong>`;
-            return `<li>${ended ? name : `<a href="/computers/${encodeURIComponent(s.id)}">${name}</a>`}<span class="status is-${esc(s.state)}">${esc(s.state)}</span><span class="muted">${esc(rowDetail(s))}</span>${ended ? '' : `<a href="/computers/${encodeURIComponent(s.id)}">Open</a><form method="post" action="/computers/${encodeURIComponent(s.id)}/stop"><button class="button-quiet">Stop</button></form>`}</li>`;
+            // Plan 285: Run still says running when its machine has gone offline, and counts its time; say so beside Stop.
+            const off = hostOffline(s, machineOf(s, mine) || nodeOf(s, nodes), { charging: charging() });
+            return `<li>${ended ? name : `<a href="/computers/${encodeURIComponent(s.id)}">${name}</a>`}<span class="status is-${esc(s.state)}">${esc(s.state)}</span><span class="muted">${esc(rowDetail(s))}</span>${ended ? '' : `<a href="/computers/${encodeURIComponent(s.id)}">Open</a><form method="post" action="/computers/${encodeURIComponent(s.id)}/stop"><button class="button-quiet">Stop</button></form>`}${off ? `<p class="host-off" data-cost="${off.cost}">${esc(off.note)}</p>` : ''}</li>`;
         }).join('');
         const body = `<section class="hero"><div><span class="eyebrow">YOUR COMPUTER, WHEREVER YOU ARE</span><h1>Start a remote desktop in your browser for yourself or an AI, on your own computer or an OpenVibe machine.</h1><p>Choose where it runs, keep control close, and bring your own Link machine for free use.</p><a class="button-primary" href="#start">Start a computer</a> <a class="button-secondary" href="/templates">Explore templates</a></div></section>
         <section id="start"><div class="section-heading"><div><span class="eyebrow">PICK A COMPUTER</span><h2>Start a computer</h2></div><p>Each session runs where its kind is supported. Run chooses placement and enforces budgets.</p></div><p class="price-line">${esc(priceLine(config, hour))} <a href="/pricing">Pricing</a></p><div class="kind-grid">${kinds(config, hour).filter((k) => k.available).map((k) => card(k, template, viewer.kind === 'user' ? whereSelect(k, mine, hour, String(req.query.where || '').slice(0, 64), hosted) : '')).join('')}</div>
@@ -170,10 +186,20 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
         const viewer = viewerOf(req); if (viewer.kind !== 'user') return res.redirect(303, `/auth/login?next=${encodeURIComponent(req.originalUrl)}`);
         try {
             const session = await run.get(tokenOf(req), req.params.id);
-            const [control, timeline, snapshot] = await Promise.all([run.control(tokenOf(req), session.id), run.timeline(tokenOf(req), session.id), run.snapshot(tokenOf(req), session.id)]);
+            // Plan 285: the machine it runs on, as the registry answers the person; a failed lookup says nothing about it.
+            // Your own machine from /machines/:id; OpenVibe's from the public /nodes (the first answers only yours); a session with no
+            // trust recorded (made before Run set it) tries yours first.
+            const placed = isOpen(session) ? session.placement.machine : null;
+            const trust = placed ? session.placement.trust : null;
+            const own = () => machines.get(tokenOf(req), placed).then((x) => (x && x.machine) || null);
+            const official = () => nodesOf().then((answer) => nodeOf(session, listOf(answer)));
+            const lookup = () => (trust === 'user-owned' ? own() : trust ? official() : own().catch(() => null).then((m) => m || official()));
+            const [control, timeline, snapshot, host] = await Promise.all([run.control(tokenOf(req), session.id), run.timeline(tokenOf(req), session.id), run.snapshot(tokenOf(req), session.id),
+                placed && machines ? within(Promise.resolve().then(lookup)) : null]);
+            const off = hostOffline(session, host, { charging: charging() });
             const presence = controlDisplay(control.lease);
             const actions = (timeline.actions || []).map((a) => `<li><strong>${esc(a.action || a.kind)}</strong><span>${esc(a.actor.kind)} · ${esc(a.result)}${a.code ? ` · ${esc(a.code)}` : ''}</span><time>${esc(a.at)}</time></li>`).join('');
-            const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine ? machineLabel(session.placement.machine, null) : 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p></section>
+            const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine ? machineLabel(session.placement.machine, null) : 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p>${off ? `<p class="host-off" data-host-off data-cost="${off.cost}" role="status">${esc(off.note)}</p>` : ''}</section>
             <section class="screen-panel">${screenOf(session)}<div class="mode-panel"><span class="eyebrow">WHO HOLDS THE CONTROLS</span><h2 data-control-holder data-tone="${esc(presence?.tone || 'idle')}" data-expires="${esc(presence?.expires_ms || '')}">${esc(presence?.label || 'Controller unavailable')}</h2><p class="fine-print" data-control-detail>${esc(presence?.detail || '')}</p><form method="post" action="/computers/${encodeURIComponent(session.id)}/handoff"><button class="button-primary" ${session.state === 'ended' ? 'disabled' : ''}>Take over</button></form></div></section><section class="timeline"><span class="eyebrow">ACTIVITY</span><h2>Action timeline</h2><ol class="computer-list" data-live-timeline ${actions ? '' : 'hidden'}>${actions}</ol><p data-live-timeline-empty ${actions ? 'hidden' : ''}>No commands recorded yet.</p><p class="fine-print">${esc(snapshot.message || 'Snapshots are not available on this machine.')}</p></section>`;
             send(res, { title: 'Your browser computer', body, viewer, config, path: req.path });
         } catch (e) { send(res, { title: 'Computer unavailable', body: `<section class="page-intro"><h1>Computer unavailable</h1><p>${esc(e.message)}</p><a href="/">Back to your computers</a></section>`, viewer, config, path: req.path }, e.status || 503); }
