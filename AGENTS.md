@@ -16,6 +16,9 @@ sessions and stores nothing.
 - The public pages: `/`, `/templates`, `/pricing`, `/docs`, `/updates`, legal pages.
 - `/api/v1/computers` and `/api/v1/computers/{id}[/stop|/screenshot|/act|/handoff]` — a thin facade
   that calls Run with the caller's own bearer token.
+  `/api/v1/computers/{id}/attempts` (and the computer page) groups the caller's own Run sessions by
+  their `task_id`: every try at one Actor task, read from Run's list, never stored ([server/workspace.js](server/workspace.js)).
+  Tries are numbered only when the list held them all; [public/js/computer-tries.js](public/js/computer-tries.js) keeps them current on the page.
 - `/auth/*` — the Network OAuth client `computer` (callback `/auth/callback`), the session cookie and
   optional auth for pages.
 - `/llms.txt`, `/llms-full.txt`, `/sitemap.xml`, `/robots.txt`, `/openapi.json`,

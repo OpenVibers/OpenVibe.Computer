@@ -4,17 +4,17 @@ class RunError extends Error {
 }
 
 function createRunClient({ baseUrl, fetchImpl = globalThis.fetch }) {
-    async function request(token, path, { method = 'GET', body } = {}) {
+    async function request(token, path, { method = 'GET', body, signal } = {}) {
         const res = await fetchImpl(`${baseUrl}/api/v1${path}`, {
             method, headers: { authorization: `Bearer ${token}`, accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) },
-            ...(body ? { body: JSON.stringify(body) } : {}),
+            ...(body ? { body: JSON.stringify(body) } : {}), ...(signal ? { signal } : {}),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new RunError(res.status, data);
         return data;
     }
     return {
-        list: (token, query = '') => request(token, `/sessions${query}`),
+        list: (token, query = '', { signal } = {}) => request(token, `/sessions${query}`, { signal }),
         get: (token, id) => request(token, `/sessions/${encodeURIComponent(id)}`),
         create: (token, body) => {
             const { template, ...payload } = body || {};
