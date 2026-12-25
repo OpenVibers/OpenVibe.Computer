@@ -254,6 +254,158 @@ test('the price before Start comes from Billing, and you pick where it runs (12-
     assert.equal(started.length, 2);
 });
 
+test('two machines with the same name are never picked by guess; one is renamed first (plan 282)', async (t) => {
+    const started = [];
+    const run = { list: async () => ({ sessions: [{ id: 'ses_1', kind: 'browser', state: 'running', placement: { machine: 'dev_a1b2' } }] }), create: async (_tok, body) => { started.push(body); return { id: 'ses_new' }; } };
+    const machines = { list: async () => ({ machines: [
+        { id: 'dev_a1b2', name: 'Laptop', online: true, roles: ['desks.host'] },
+        { id: 'dev_c3d4', name: ' laptop ', online: true, roles: ['desks.host'] },
+        { id: 'dev_e5f6', name: 'Studio PC', online: true, roles: ['desks.host'] },
+    ] }) };
+    const s = await serve({ run, machines }); t.after(s.close);
+    const home = (q = '') => fetch(`${s.base}/${q}`, { headers: { cookie: 'ov_token=person-a' } }).then((r) => r.text());
+    const html = await home();
+    for (const id of ['dev_a1b2', 'dev_c3d4']) assert.match(html, new RegExp(`<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="${id}" disabled><span class="pick-body"><b>[^<]*</b><small>same name as another machine</small>`), `${id}: listed, not pickable`);
+    assert.match(html, /name="where" value="dev_e5f6"><span class="pick-body"><b>Studio PC<\/b><small>free<\/small>/, 'a machine with its own name is still pickable');
+    assert.match(html, /Two of your machines have the same name[^<]*<a href="https:\/\/openvibe\.link">Rename in OpenVibe\.Link<\/a>/, 'says why, and where to fix it');
+    assert.match(html, /on Laptop …A1B2/, 'your computers: the machine is told apart by its id\'s end');
+    assert.doesNotMatch(await home('?where=dev_a1b2'), /name="where" [^>]*checked/, '?where= never preselects a machine whose name is shared');
+
+    const start = (where) => fetch(`${s.base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'ov_token=person-a' }, body: new URLSearchParams({ kind: 'browser', template: 'browser', where }) });
+    const refused = await start('dev_c3d4');
+    assert.equal(refused.status, 409, 'a shared name: refused');
+    assert.match(await refused.text(), /Two machines have this name/);
+    assert.equal(started.length, 0, 'nothing started on a guess');
+    assert.equal((await start('dev_e5f6')).status, 303);
+    assert.equal(started[0].machine, 'dev_e5f6');
+});
+
+test('canonical-name-equivalence: two of your machines whose names are the same in Unicode are never picked, and are told apart (plan 282)', async (t) => {
+    const started = [];
+    const composed = 'Caf\u00e9 desk';     // "é" as one code point
+    const decomposed = 'Cafe\u0301 desk';  // "e" and a combining acute: the same name on screen
+    assert.notEqual(composed, decomposed);
+    const run = { list: async () => ({ sessions: [
+        { id: 'ses_1', kind: 'browser', state: 'running', placement: { machine: 'dev_a1b2' } },
+        { id: 'ses_2', kind: 'browser', state: 'running', placement: { machine: 'dev_c3d4' } },
+    ] }), create: async (_tok, body) => { started.push(body); return { id: 'ses_new' }; } };
+    const machines = { list: async () => ({ machines: [
+        { id: 'dev_a1b2', name: composed, online: true, roles: ['desks.host'] },
+        { id: 'dev_c3d4', name: decomposed, online: true, roles: ['desks.host'] },
+    ] }) };
+    const s = await serve({ run, machines }); t.after(s.close);
+    const home = (q = '') => fetch(`${s.base}/${q}`, { headers: { cookie: 'ov_token=person-a' } }).then((r) => r.text());
+    const html = await home();
+    const labels = [];
+    for (const id of ['dev_a1b2', 'dev_c3d4']) {
+        const m = html.match(new RegExp(`<label class="pick-row is-off"><input class="pick-in" type="radio" name="where" value="${id}" disabled><span class="pick-body"><b>([^<]*)</b><small>same name as another machine</small>`));
+        assert.ok(m, `${id}: listed, not pickable`);
+        labels.push(m[1]);
+    }
+    assert.notEqual(labels[0].normalize('NFC'), labels[1].normalize('NFC'), 'the two rows read differently');
+    assert.match(html, /Two of your machines have the same name/);
+    const on = [...html.matchAll(/on ([^·<]+?) · /g)].map((x) => x[1].normalize('NFC'));
+    assert.ok(on.includes('Caf\u00e9 desk …A1B2') && on.includes('Caf\u00e9 desk …C3D4'), `your computers: told apart (${on.join(' | ')})`);
+    for (const id of ['dev_a1b2', 'dev_c3d4']) assert.doesNotMatch(await home(`?where=${id}`), /name="where" [^>]*checked/, `?where=${id} never preselects`);
+
+    const start = (where) => fetch(`${s.base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'ov_token=person-a' }, body: new URLSearchParams({ kind: 'browser', template: 'browser', where }) });
+    for (const id of ['dev_a1b2', 'dev_c3d4']) {
+        const refused = await start(id);
+        assert.equal(refused.status, 409, `${id}: refused`);
+        assert.match(await refused.text(), /Two machines have this name/);
+    }
+    assert.equal(started.length, 0, 'nothing started on a guess');
+});
+
+test('invisible marks never make two names look different, and a name of only invisible marks is no name (plan 282)', async (t) => {
+    // The registry keeps a name as given once trimmed (Bot's PATCH /machines/:id), so "\u200B" is a name it accepts.
+    const hostsWith = (names) => names.map((name, i) => ({ id: `dev_${i}x${i}${i}`, name, online: true, roles: ['desks.host'] }));
+    const rowRe = (id) => new RegExp(`<label class="pick-row( is-off)?"><input class="pick-in" type="radio" name="where" value="${id}"[^>]*><span class="pick-body"><b>([^<]*)</b><small>([^<]*)</small>`);
+    const startOn = (s, where) => fetch(`${s.base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'ov_token=person-a' }, body: new URLSearchParams({ kind: 'browser', template: 'browser', where }) });
+    // The combining grapheme joiner, a variation selector, the Hangul filler and a control character draw nothing.
+    for (const mark of ['\u034F', '\uFE0F', '\u3164', '\u0007']) {
+        const started = [];
+        const run = { list: async () => ({ sessions: [] }), create: async (_tok, body) => { started.push(body); return { id: 'ses_new' }; } };
+        const mine = hostsWith(['Laptop', `Laptop${mark}`]);
+        const s = await serve({ run, machines: { list: async () => ({ machines: mine }) } });
+        try {
+            const html = await fetch(`${s.base}/`, { headers: { cookie: 'ov_token=person-a' } }).then((r) => r.text());
+            for (const x of mine) assert.equal(html.match(rowRe(x.id))?.[3], 'same name as another machine', `U+${mark.codePointAt(0).toString(16)}: ${x.id} is not pickable`);
+            for (const x of mine) assert.equal((await startOn(s, x.id)).status, 409, `U+${mark.codePointAt(0).toString(16)}: /start refuses ${x.id}`);
+            assert.equal(started.length, 0);
+        } finally { await s.close(); }
+    }
+    // Two machines named only with a zero-width space read as two blank rows: each is shown, and started, by its id.
+    const started = [];
+    const run = { list: async () => ({ sessions: [{ id: 'ses_1', kind: 'browser', state: 'running', placement: { machine: 'dev_0x00' } }] }), create: async (_tok, body) => { started.push(body); return { id: 'ses_new' }; } };
+    const blank = hostsWith(['\u200B', '\u200B']);
+    const s = await serve({ run, machines: { list: async () => ({ machines: blank }) } }); t.after(s.close);
+    const html = await fetch(`${s.base}/`, { headers: { cookie: 'ov_token=person-a' } }).then((r) => r.text());
+    for (const x of blank) {
+        const row = html.match(rowRe(x.id));
+        assert.ok(row && !row[1], `${x.id} is pickable`);
+        assert.equal(row[2], x.id, `${x.id}: the row names its id, not a blank`);
+    }
+    assert.doesNotMatch(html, /<strong>\u200B<\/strong>/, 'your machines: no blank name');
+    assert.match(html, /on Link machine …0X00/, 'your computers: told by its id');
+    assert.equal((await startOn(s, 'dev_1x11')).status, 303);
+    assert.equal(started[0].machine, 'dev_1x11');
+});
+
+test('a blank that takes room is a space, bidi controls never turn a name into another, and ids that end alike still tell two machines apart (plan 282)', async (t) => {
+    const H = (id, name) => ({ id, name, online: true, roles: ['desks.host'] });
+    const rowRe = (id) => new RegExp(`<label class="pick-row( is-off)?"><input class="pick-in" type="radio" name="where" value="${id}"[^>]*><span class="pick-body"><b>([^<]*)</b><small>([^<]*)</small>`);
+    const look = async (mine, sessions = []) => {
+        const started = [];
+        const run = { list: async () => ({ sessions }), create: async (_tok, body) => { started.push(body); return { id: 'ses_new' }; } };
+        const s = await serve({ run, machines: { list: async () => ({ machines: mine }) } });
+        try {
+            const html = await fetch(`${s.base}/`, { headers: { cookie: 'ov_token=person-a' } }).then((r) => r.text());
+            const starts = [];
+            for (const x of mine) starts.push((await fetch(`${s.base}/start`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'ov_token=person-a' }, body: new URLSearchParams({ kind: 'browser', template: 'browser', where: x.id }) })).status);
+            return { html, starts, started };
+        } finally { await s.close(); }
+    };
+    // The braille blank draws an empty cell: "Laptop\u2800" reads "Laptop", and "Lap\u2800top" reads "Lap top".
+    for (const [a, b] of [['Laptop', 'Laptop\u2800'], ['Lap top', 'Lap\u2800top'], ['Lap top', 'Lap\uFFA0top']]) {
+        const mine = [H('dev_01AAAA', a), H('dev_01BBBB', b)];
+        const { html, starts, started } = await look(mine);
+        for (const x of mine) assert.equal(html.match(rowRe(x.id))?.[3], 'same name as another machine', `${JSON.stringify(b)}: ${x.id} is not pickable`);
+        assert.deepEqual(starts, [409, 409], `${JSON.stringify(b)}: /start refuses both`);
+        assert.equal(started.length, 0);
+    }
+    const blanks = await look([H('dev_01AAAA', '\u2800'), H('dev_01BBBB', '\u2800\u2800')]);
+    assert.equal(blanks.html.match(rowRe('dev_01AAAA'))?.[2], 'dev_01AAAA', 'a name of only blanks is no name: the row names the id');
+    // A right-to-left override shows "\u202Ecba" as "abc": the row shows the name without it, so it reads "cba".
+    const bidi = await look([H('dev_01AAAA', 'abc'), H('dev_01BBBB', '\u202Ecba'), H('dev_01CCCC', 'x\u2066y\u2069z')], [{ id: 'ses_1', kind: 'browser', state: 'running', placement: { machine: 'dev_01BBBB' } }]);
+    assert.equal(bidi.html.match(rowRe('dev_01BBBB'))?.[2], 'cba', 'the row draws the letters in the order they are compared');
+    assert.equal(bidi.html.match(rowRe('dev_01CCCC'))?.[2], 'xyz');
+    assert.doesNotMatch(bidi.html, /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/, 'no bidi control reaches the page from a machine name');
+    assert.match(bidi.html, /on cba · /, 'your computers: the same reading');
+    // Two machines called Laptop whose ids end in the same four characters: each label still differs.
+    const ends = await look([H('dev_01HXAAAB12', 'Laptop'), H('dev_01HXBBAB12', 'Laptop'), H('dev_01HXCCCD34', 'Laptop')], [
+        { id: 'ses_1', kind: 'browser', state: 'running', placement: { machine: 'dev_01HXAAAB12' } },
+        { id: 'ses_2', kind: 'browser', state: 'running', placement: { machine: 'dev_01HXBBAB12' } },
+    ]);
+    const shown = ['dev_01HXAAAB12', 'dev_01HXBBAB12', 'dev_01HXCCCD34'].map((id) => ends.html.match(rowRe(id))?.[2]);
+    assert.deepEqual(shown, ['Laptop …AAB12', 'Laptop …BAB12', 'Laptop …CD34'], 'the id\'s end grows only as far as it must');
+    assert.match(ends.html, /on Laptop …AAB12 · /);
+    assert.match(ends.html, /on Laptop …BAB12 · /);
+});
+
+test('the picker reads each machine\'s name a few times, not once for every other machine (plan 282)', async (t) => {
+    let reads = 0;
+    const mine = Array.from({ length: 300 }, (_, i) => {
+        const x = { id: `dev_${i}`, online: true, roles: ['desks.host'] };
+        Object.defineProperty(x, 'name', { enumerable: true, get: () => { reads += 1; return `Machine ${i}`; } });
+        return x;
+    });
+    const s = await serve({ run: { list: async () => ({ sessions: [] }) }, machines: { list: async () => ({ machines: mine }) } }); t.after(s.close);
+    const html = await fetch(`${s.base}/`, { headers: { cookie: 'ov_token=person-a' } }).then((r) => r.text());
+    assert.match(html, /name="where" value="dev_299"><span class="pick-body"><b>Machine 299<\/b><small>free<\/small>/);
+    assert.ok(reads < mine.length * 20, `names read ${reads} times for ${mine.length} machines`);
+});
+
 test('a missing page: a browser gets the not-found card in the Computer page, other clients a JSON 404 (UI note #325)', async (t) => {
     const s = await serve({ run: { list: async () => ({ sessions: [] }) } }); t.after(s.close);
     const page = await fetch(`${s.base}/this-page-does-not-exist`, { headers: { accept: 'text/html,application/xhtml+xml' } });
