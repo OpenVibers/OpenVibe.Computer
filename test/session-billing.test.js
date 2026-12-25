@@ -19,14 +19,14 @@ const placement = { machine: 'dev_01J8Z4M2Q0R7T9YV3K6N8P1W2X', trust: 'first-par
 const desktop = (state, billing, seconds = 1080) => ({ id: 'ses_d', kind: 'desktop', state, placement, usage: { desk_seconds: seconds }, ...(billing === undefined ? {} : { billing }) });
 const money = (state, o = {}) => ({ state, hour_nano_usd: '100000000', hold_nano_usd: '100000000', charged_nano_usd: null, shortfall_nano_usd: null, settled_at: null, ...o });
 
-async function serve(sessions) {
+async function serve(sessions, extra = {}) {
     let current = null;
     const run = {
         list: async () => ({ sessions }),
         get: async () => current,
         control: async () => ({ lease: null }), timeline: async () => ({ actions: [] }), snapshot: async () => ({}),
     };
-    const { app } = createApp({ config, sso, run });
+    const { app } = createApp({ config: { ...config, ...(extra.config || {}) }, sso, run, machines: extra.machines || null });
     const server = http.createServer(app); await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
     return {
@@ -94,4 +94,19 @@ test('the API hands Run\'s billing to the page script unchanged', async (t) => {
     await s.page(desktop('running', billing));
     const body = await (await fetch(`${s.base}/api/v1/computers/ses_d`, { headers: { authorization: 'Bearer person-a' } })).json();
     assert.deepEqual(body.billing, billing);
+});
+
+// Main's offline note (plan 285, #308) and this charge line sit in the same intro: a held desktop on an OpenVibe machine
+// that went offline says both, the hold and that its minutes still count; once it is settled and ended only the charge.
+test('a held desktop whose machine is offline shows the hold and the offline note together', async (t) => {
+    const nodes = { nodes: [{ id: placement.machine, name: 'ov-node-01', official: true, online: false }] };
+    const notYours = () => Object.assign(new Error('no such machine of yours'), { status: 404 });
+    const machines = { list: async () => ({ machines: [] }), get: async () => { throw notYours(); }, nodes: async () => nodes };
+    const s = await serve([], { machines, config: { charging: true } }); t.after(s.close);
+    const page = await s.page(desktop('running', money('held')));
+    assert.deepEqual(lineOf(page), { hidden: false, text: 'Held up to 10¢ (10¢ an hour). You pay only for the minutes it runs.' });
+    assert.match(page, /data-live-billing>[^<]*<\/p><p class="host-off" data-host-off data-cost="counts" role="status">[^<]*Its minutes still count until it ends\./);
+    const ended = await s.page(desktop('ended', money('settled', { charged_nano_usd: '30000000', shortfall_nano_usd: '0', settled_at: '2026-10-28T10:18:05Z' })));
+    assert.equal(lineOf(ended).text, 'Charged 3¢ for 18 min.');
+    assert.doesNotMatch(ended, /data-host-off/, 'an ended computer has no offline note');
 });
