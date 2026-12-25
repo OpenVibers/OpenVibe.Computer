@@ -107,11 +107,12 @@ test('the home list: the note under each computer whose machine is offline, your
     const today = rowsOf(await (await get(off.base, '/')).text());
     assert.match(today('ses_hosted'), /<p class="host-off" data-cost="free-today">Its machine is offline, so Run has not seen this computer stop\. Stop it to end it now\.<\/p>/);
 
-    // Only your own computers: /nodes is not asked at all.
+    // The note adds no call of its own: the home page reads /nodes once for the start form (plan 49), and the note matches
+    // OpenVibe's machine in that same answer.
     let asked = 0;
-    const ownOnly = await serve({ run: { list: async () => ({ sessions: [sessions[0], sessions[3]] }) }, machines: bot({ nodes: async () => { asked++; return { nodes }; } }) }); t.after(ownOnly.close);
-    await (await get(ownOnly.base, '/')).text();
-    assert.equal(asked, 0);
+    const once = await serve({ run, machines: bot({ nodes: async () => { asked++; return { nodes }; } }) }, { charging: true }); t.after(once.close);
+    assert.match(rowsOf(await (await get(once.base, '/')).text())('ses_hosted'), /data-cost="counts"/);
+    assert.equal(asked, 1, 'one /nodes read for the start form and the note together');
 
     const down = await serve({ run, machines: { list: async () => { throw new Error('registry down'); }, nodes: async () => { throw new Error('registry down'); } } }); t.after(down.close);
     const quiet = await get(down.base, '/');
@@ -159,16 +160,42 @@ test('the computer page asks the registry as the person, yours from /machines/:i
     assert.match(today, /data-host-off data-cost="free-today" role="status">Its machine is offline, so Run has not seen this computer stop\. Stop it to end it now\.<\/p>/);
 });
 
-test('a registry that never answers holds neither page: they render without the note', { timeout: 5000 }, async (t) => {
+// The home page makes no lookup of its own for the note (it reuses the start form's /nodes read, whose wait the client caps
+// at 3 s), so only the computer page's lookups are held here.
+test('a registry that never answers does not hold the computer page: it renders without the note', { timeout: 5000 }, async (t) => {
     const never = () => new Promise(() => {});
-    const run = { ...page, list: async () => ({ sessions: [session('ses_hosted', 'running', placed(HOSTED, 'first-party'))] }), get: async () => session('ses_own', 'running', placed(OWN, 'user-owned')) };
+    let current = session('ses_own', 'running', placed(OWN, 'user-owned'));
+    const run = { ...page, get: async () => current };
     const s = await serve({ run, machines: { list: async () => ({ machines: mine }), get: never, nodes: never }, noteWaitMs: 25 }, { charging: true }); t.after(s.close);
     const one = await get(s.base, '/computers/ses_own');
     assert.equal(one.status, 200);
     assert.doesNotMatch(await one.text(), /host-off/, 'a late lookup is not "offline"');
-    const home = await get(s.base, '/');
-    assert.equal(home.status, 200);
-    assert.doesNotMatch(await home.text(), /host-off/);
+    current = session('ses_hosted', 'running', placed(HOSTED, 'first-party'));
+    const hosted = await get(s.base, '/computers/ses_hosted');
+    assert.equal(hosted.status, 200);
+    assert.doesNotMatch(await hosted.text(), /host-off/, 'a late /nodes is not "offline"');
+});
+
+// The real registry client (main's nodes(): public, no token, read at most every 30 s): both pages find OpenVibe's
+// offline machine through it, and the person's token never goes to the public list.
+test('with the real registry client, the note reads OpenVibe\'s machine from the public /nodes, once, without the person\'s token', async (t) => {
+    const { createMachinesClient } = require('../server/machines-client');
+    const seen = [];
+    const fetchImpl = async (url, init = {}) => {
+        const path = new URL(url).pathname;
+        seen.push([path, (init.headers || {}).authorization]);
+        const json = path === '/api/v1/nodes' ? { nodes } : path === '/api/v1/machines' ? { machines: mine } : null;
+        return json ? { ok: true, status: 200, json: async () => json } : { ok: false, status: 404, json: async () => ({ code: 'bot.device_not_found' }) };
+    };
+    const machines = createMachinesClient({ baseUrl: 'https://openvibe.bot', fetchImpl });
+    const hosted = session('ses_hosted', 'running', placed(HOSTED, 'first-party'));
+    const run = { ...page, list: async () => ({ sessions: [hosted] }), get: async () => hosted };
+    const s = await serve({ run, machines }, { charging: true }); t.after(s.close);
+    assert.match(await (await get(s.base, '/')).text(), /<p class="host-off" data-cost="counts">/);
+    assert.match(await (await get(s.base, '/computers/ses_hosted')).text(), /data-host-off data-cost="counts" role="status">/);
+    const reads = seen.filter(([p]) => p === '/api/v1/nodes');
+    assert.equal(reads.length, 1, 'one read in 30 s serves both pages');
+    assert.equal(reads[0][1], undefined, 'no person token on the public list');
 });
 
 test('the live page hides the note once Run says the computer ended (a late answer never leaves it saying "not seen stop")', async () => {
