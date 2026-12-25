@@ -5,6 +5,7 @@ const { controlDisplay } = require('./control-display');
 const { esc } = require('./html');
 const { send } = require('./layout');
 const { priceText, kinds, templates, priceLine, cloudNow, pickText, pricingDescription } = require('./product');
+const { attemptsOf, tryLabel, END_WORDS, LIST_QUERY } = require('./workspace');
 const { harnessesOf } = require('./harness-ready');
 const { hostedOf, hostedOpen } = require('./hosted-ready');
 const { hostOffline, machineOf, nodeOf } = require('./host-offline');
@@ -13,6 +14,8 @@ const fs = require('fs');
 const path = require('path');
 // The live screen's script by its content hash, like the stylesheet: a fix is a new URL, never an hour-old copy.
 const SCREEN_JS = `/js/computer-screen.js?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'computer-screen.js'))).digest('hex').slice(0, 12)}`;
+// The tries at one task, kept current while the page is open (plan 283).
+const TRIES_JS = `/js/computer-tries.js?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'computer-tries.js'))).digest('hex').slice(0, 12)}`;
 // How a Link machine becomes a desk host (a role never installs anything: Link's installer does, Linux x86-64).
 const DESK_HOST_DOC = 'https://github.com/OpenVibers/OpenVibe.Link/blob/main/docs/computer.md#desk-hosts---desk-host-link-v0200';
 // Where a person installs or signs in a coding agent on their machines (OpenVibe.Codes' Agents page).
@@ -35,6 +38,16 @@ function createPages({ config, run, sso, machines = null, prices = null, noteWai
     // computer, and Sign in led back to the same page (found 2026-12-07; the tests' stand-in had set the kind itself).
     const viewerOf = (req) => (req.user ? { ...req.user, kind: 'user' } : { kind: 'anonymous' });
     const tokenOf = (req) => sso.extractToken(req);
+    const actorUrl = (config && config.actorUrl) || 'https://openvibe.actor';
+    // The other tries are extra: a list Run is slow to give must not hold the page (its screen and Stop button) with it.
+    // After this long the read is dropped and the page shows this try alone, as when the list fails.
+    const listWaitMs = Number(config && config.triesListWaitMs) || 3000;
+    const listWithin = (token) => new Promise((resolve) => {
+        const stop = new AbortController();
+        const timer = setTimeout(() => { stop.abort(); resolve(null); }, listWaitMs);
+        Promise.resolve().then(() => run.list(token, LIST_QUERY, { signal: stop.signal }))
+            .then((list) => { clearTimeout(timer); resolve(list); }, () => { clearTimeout(timer); resolve(null); });
+    });
     // Where it runs (12-08 walk: the form offered a template and no machine): OpenVibe's machines at the hour's price, or one
     // of your own Link machines that hosts desks, free. An offline machine is listed but cannot be picked.
     const hostsOf = (mine) => (mine || []).filter((x) => Array.isArray(x.roles) && x.roles.includes('desks.host'));
@@ -182,6 +195,18 @@ function createPages({ config, run, sso, machines = null, prices = null, noteWai
             + '<p class="fine-print" data-live-note role="status">Tap the picture to click there.</p>'
             + `<script src="${SCREEN_JS}" defer></script></div>`;
     };
+    // One task, every try (plan 283): the task is what lasts; this computer is one try at it. Each try links to its own
+    // page, and the task to its page in Actor. A count from 1 only when Run's list held every try; a partial or unreadable list says so and numbers nothing. The
+    // script beside it asks /attempts again when this computer's state changes, when the tab comes back and every 30 s,
+    // so a try that ends or a new try at the task shows without a reload.
+    const TRIES_NOTE = { partial: 'Only your newest 100 computers were searched, so older tries may be missing.', unlisted: 'Your other computers could not be read just now, so only this try is shown.' };
+    const tryRow = (a, attempts, complete) => `<li data-try="${esc(a.id)}"${a.current ? ' data-current' : ''}>${a.current ? `<strong>${esc(tryLabel(a, attempts, complete))}</strong>` : `<a href="/computers/${encodeURIComponent(a.id)}">${esc(tryLabel(a, attempts, complete))}</a>`}<span class="status is-${esc(a.state)}" data-try-state>${esc(a.state)}</span>${a.end_reason ? `<span class="muted" data-try-end>${esc(END_WORDS[a.end_reason])}</span>` : ''}</li>`;
+    const triesOf = (sessionId, { task_id: id, complete, listed, attempts }) => {
+        const me = attempts.find((a) => a.current);
+        const note = !listed ? TRIES_NOTE.unlisted : complete ? '' : TRIES_NOTE.partial;
+        const rows = attempts.map((a) => tryRow(a, attempts, complete)).join('');
+        return `<section class="timeline task-tries" data-task="${esc(id)}" data-task-tries data-id="${esc(sessionId)}" data-end-words="${esc(JSON.stringify(END_WORDS))}" data-partial-note="${esc(TRIES_NOTE.partial)}" data-unlisted-note="${esc(TRIES_NOTE.unlisted)}"><span class="eyebrow">ONE TASK</span><h2 data-tries-heading>${complete && me && me.n ? `Try ${me.n} of ${attempts.length}` : 'Tries at this task'}</h2><p>This computer is one try at a task. Every try keeps the same task.</p><p><a class="button-secondary" href="${esc(actorUrl)}/tasks/${encodeURIComponent(id)}">Open the task</a></p><ol class="computer-list" data-tries-list>${rows}</ol><p class="fine-print" data-tries-note aria-live="polite"${note ? '' : ' hidden'}>${esc(note)}</p><script src="${TRIES_JS}" defer></script></section>`;
+    };
     r.get('/computers/:id', async (req, res) => {
         const viewer = viewerOf(req); if (viewer.kind !== 'user') return res.redirect(303, `/auth/login?next=${encodeURIComponent(req.originalUrl)}`);
         try {
@@ -197,10 +222,12 @@ function createPages({ config, run, sso, machines = null, prices = null, noteWai
             const [control, timeline, snapshot, host] = await Promise.all([run.control(tokenOf(req), session.id), run.timeline(tokenOf(req), session.id), run.snapshot(tokenOf(req), session.id),
                 placed && machines ? within(Promise.resolve().then(lookup)) : null]);
             const off = hostOffline(session, host, { charging: charging() });
+            // The other tries at the same task (plan 283), from the person's own list; without the list, this try alone.
+            const task = session.task_id ? attemptsOf(session, await listWithin(tokenOf(req))) : null;
             const presence = controlDisplay(control.lease);
             const actions = (timeline.actions || []).map((a) => `<li><strong>${esc(a.action || a.kind)}</strong><span>${esc(a.actor.kind)} · ${esc(a.result)}${a.code ? ` · ${esc(a.code)}` : ''}</span><time>${esc(a.at)}</time></li>`).join('');
             const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine ? machineLabel(session.placement.machine, null) : 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p>${off ? `<p class="host-off" data-host-off data-cost="${off.cost}" role="status">${esc(off.note)}</p>` : ''}</section>
-            <section class="screen-panel">${screenOf(session)}<div class="mode-panel"><span class="eyebrow">WHO HOLDS THE CONTROLS</span><h2 data-control-holder data-tone="${esc(presence?.tone || 'idle')}" data-expires="${esc(presence?.expires_ms || '')}">${esc(presence?.label || 'Controller unavailable')}</h2><p class="fine-print" data-control-detail>${esc(presence?.detail || '')}</p><form method="post" action="/computers/${encodeURIComponent(session.id)}/handoff"><button class="button-primary" ${session.state === 'ended' ? 'disabled' : ''}>Take over</button></form></div></section><section class="timeline"><span class="eyebrow">ACTIVITY</span><h2>Action timeline</h2><ol class="computer-list" data-live-timeline ${actions ? '' : 'hidden'}>${actions}</ol><p data-live-timeline-empty ${actions ? 'hidden' : ''}>No commands recorded yet.</p><p class="fine-print">${esc(snapshot.message || 'Snapshots are not available on this machine.')}</p></section>`;
+            <section class="screen-panel">${screenOf(session)}<div class="mode-panel"><span class="eyebrow">WHO HOLDS THE CONTROLS</span><h2 data-control-holder data-tone="${esc(presence?.tone || 'idle')}" data-expires="${esc(presence?.expires_ms || '')}">${esc(presence?.label || 'Controller unavailable')}</h2><p class="fine-print" data-control-detail>${esc(presence?.detail || '')}</p><form method="post" action="/computers/${encodeURIComponent(session.id)}/handoff"><button class="button-primary" ${session.state === 'ended' ? 'disabled' : ''}>Take over</button></form></div></section><section class="timeline"><span class="eyebrow">ACTIVITY</span><h2>Action timeline</h2><ol class="computer-list" data-live-timeline ${actions ? '' : 'hidden'}>${actions}</ol><p data-live-timeline-empty ${actions ? 'hidden' : ''}>No commands recorded yet.</p><p class="fine-print">${esc(snapshot.message || 'Snapshots are not available on this machine.')}</p></section>${task ? triesOf(session.id, task) : ''}`;
             send(res, { title: 'Your browser computer', body, viewer, config, path: req.path });
         } catch (e) { send(res, { title: 'Computer unavailable', body: `<section class="page-intro"><h1>Computer unavailable</h1><p>${esc(e.message)}</p><a href="/">Back to your computers</a></section>`, viewer, config, path: req.path }, e.status || 503); }
     });
@@ -222,7 +249,7 @@ function createPages({ config, run, sso, machines = null, prices = null, noteWai
         const hour = prices ? await prices.hourNano() : null;
         send(res, { title: 'Pricing', description: pricingDescription(hour, config), body: `<section class="page-intro"><span class="eyebrow">CLEAR BEFORE YOU START</span><h1>Pricing</h1><p>${esc(priceLine(config, hour))}</p></section><div class="price-grid"><article><h2>Your Link machines</h2><p>Free, with no time limit.</p></article><article><h2>OpenVibe's machines</h2><p>${esc(priceText(hour, config))}.</p></article><article><h2>Your price stays</h2><p>The price when you joined is the most you will pay; a lower price reaches everyone.</p></article></div><p class="fine-print">The price comes from OpenVibe's public price list, <a href="https://billing.openvibe.network/prices">billing.openvibe.network/prices</a>. What we make goes back into OpenVibe.</p>`, viewer: viewerOf(req), config, path: '/pricing' });
     });
-    r.get('/docs', (_req, res) => send(res, { title: 'Computer API docs', description: 'Computer API docs: start, stop and hand off computer sessions with your OpenVibe token; Run owns budgets, placement and session state.', body: `<section class="page-intro"><span class="eyebrow">BUILD ON COMPUTER</span><h1>API documentation</h1><p>Computer forwards each signed-in person's Network token to Run. Run owns budgets, placement and session state.</p><p class="resource-links"><a href="/openapi.json">OpenAPI 3.1</a> · <a href="/.well-known/agent.json">Agent descriptor</a></p></section><pre>GET  /api/v1/computers\nPOST /api/v1/computers\nGET  /api/v1/computers/{id}\nPOST /api/v1/computers/{id}/stop\nPOST /api/v1/computers/{id}/screenshot\nPOST /api/v1/computers/{id}/act\nPOST /api/v1/computers/{id}/handoff</pre><p>Use a user Network token with the matching Run session capability. Computer does not use a service token on the person's behalf.</p>`, viewer: viewerOf(_req), config, path: '/docs' }));
+    r.get('/docs', (_req, res) => send(res, { title: 'Computer API docs', description: 'Computer API docs: start, stop and hand off computer sessions with your OpenVibe token; Run owns budgets, placement and session state.', body: `<section class="page-intro"><span class="eyebrow">BUILD ON COMPUTER</span><h1>API documentation</h1><p>Computer forwards each signed-in person's Network token to Run. Run owns budgets, placement and session state.</p><p class="resource-links"><a href="/openapi.json">OpenAPI 3.1</a> · <a href="/.well-known/agent.json">Agent descriptor</a></p></section><pre>GET  /api/v1/computers\nPOST /api/v1/computers\nGET  /api/v1/computers/{id}\nGET  /api/v1/computers/{id}/attempts\nPOST /api/v1/computers/{id}/stop\nPOST /api/v1/computers/{id}/screenshot\nPOST /api/v1/computers/{id}/act\nPOST /api/v1/computers/{id}/handoff</pre><p>Use a user Network token with the matching Run session capability. Computer does not use a service token on the person's behalf.</p>`, viewer: viewerOf(_req), config, path: '/docs' }));
     r.get('/updates', (_req, res) => send(res, { title: 'Updates', description: 'What shipped on OpenVibe.Computer: browser sessions first; desktop, GPU and always-on sessions follow as placement arrives in Run.', body: '<section class="page-intro"><span class="eyebrow">UPDATES</span><h1>Computer is taking shape</h1><p>The first front door uses Run browser sessions. Desktop, GPU and always-on sessions follow as placement and templates arrive in Run.</p></section>', viewer: viewerOf(_req), config, path: '/updates' }));
     return r;
 }

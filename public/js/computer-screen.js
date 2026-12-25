@@ -121,7 +121,8 @@
             .then(function (s) {
                 if (!s || !s.state) return;
                 lastCheck = Date.now();
-                if (s.state !== state) timeline();
+                var changed = s.state !== state;
+                if (changed) timeline();
                 state = s.state;
                 header(s);
                 if (state === 'running') { placingSince = 0; draw(); }
@@ -134,6 +135,9 @@
                         : 'No machine has room for it yet. It keeps trying; or stop it and start it on one of your own machines.');
                 }
                 else waiting('Starting the desk. The screen shows here when it is ready.');
+                // A new state also redraws the tries at this computer's task (computer-tries.js, plan 283). It goes last, so
+                // the header and the offline note (plan 285) are already current and nothing here can hold them back.
+                if (changed) document.dispatchEvent(new CustomEvent('ov:computer-state', { detail: { state: state } }));
             })
             .catch(function () {});
     }
