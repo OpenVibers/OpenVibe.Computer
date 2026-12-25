@@ -10,7 +10,11 @@ const { harnessesOf } = require('./harness-ready');
 const fs = require('fs');
 const path = require('path');
 // The live screen's script by its content hash, like the stylesheet: a fix is a new URL, never an hour-old copy.
-const SCREEN_JS = `/js/computer-screen.js?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'computer-screen.js'))).digest('hex').slice(0, 12)}`;
+const jsUrl = (name) => `/js/${name}?v=${crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', name))).digest('hex').slice(0, 12)}`;
+const SCREEN_JS = jsUrl('computer-screen.js');
+// What it costs, in words (plan 281): the same file the screen script uses to keep the line current.
+const BILLING_JS = jsUrl('billing-words.js');
+const billingWords = require('../public/js/billing-words.js');
 // How a Link machine becomes a desk host (a role never installs anything: Link's installer does, Linux x86-64).
 const DESK_HOST_DOC = 'https://github.com/OpenVibers/OpenVibe.Link/blob/main/docs/computer.md#desk-hosts---desk-host-link-v0200';
 // Where a person installs or signs in a coding agent on their machines (OpenVibe.Codes' Agents page).
@@ -68,7 +72,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
             const start = whenText(s.started_at || s.start_time || s.created_at);
             const end = whenText(s.ended_at || s.end_time || s.finished_at || s.stopped_at);
             return [s.placement && s.placement.machine ? `on ${machineLabel(s.placement.machine, mine)}` : (s.state === 'ended' ? '' : 'Run is choosing a machine'),
-                s.usage && s.usage.desk_seconds ? `${Math.max(1, Math.round(s.usage.desk_seconds / 60))} min used` : '',
+                billingWords.minutesUsed(s.usage && s.usage.desk_seconds) ? `${billingWords.minutesUsed(s.usage.desk_seconds)} min used` : '',
                 s.state === 'ended' && start ? `started ${start}` : '',
                 s.state === 'ended' && end ? `ended ${end}` : '',
                 `…${String(s.id || '').slice(-4).toUpperCase()}`].filter(Boolean).join(' · ');
@@ -148,7 +152,7 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
             + '<form class="live-bar" data-live-type><label class="sr-only" for="live-text">Type into the page</label><input id="live-text" name="text" type="text" autocomplete="off" placeholder="Type into the page" maxlength="2000" required><button class="button-secondary">Type</button></form>'
             + '<div class="live-keys"><button type="button" class="button-quiet" data-back><i data-ov-icon="arrow-left" aria-hidden="true"></i> Back</button><button type="button" class="button-quiet" data-key="Return">Enter</button><button type="button" class="button-quiet" data-key="Tab">Tab</button><button type="button" class="button-quiet" data-key="Escape">Esc</button><button type="button" class="button-quiet" data-scroll="-5" aria-label="Scroll up"><i data-ov-icon="arrow-up" aria-hidden="true"></i></button><button type="button" class="button-quiet" data-scroll="5" aria-label="Scroll down"><i data-ov-icon="arrow-down" aria-hidden="true"></i></button></div>'
             + '<p class="fine-print" data-live-note role="status">Tap the picture to click there.</p>'
-            + `<script src="${SCREEN_JS}" defer></script></div>`;
+            + `<script src="${BILLING_JS}" defer></script><script src="${SCREEN_JS}" defer></script></div>`;
     };
     r.get('/computers/:id', async (req, res) => {
         const viewer = viewerOf(req); if (viewer.kind !== 'user') return res.redirect(303, `/auth/login?next=${encodeURIComponent(req.originalUrl)}`);
@@ -156,8 +160,9 @@ function createPages({ config, run, sso, machines = null, prices = null }) {
             const session = await run.get(tokenOf(req), req.params.id);
             const [control, timeline, snapshot] = await Promise.all([run.control(tokenOf(req), session.id), run.timeline(tokenOf(req), session.id), run.snapshot(tokenOf(req), session.id)]);
             const presence = controlDisplay(control.lease);
+            const billing = billingWords.line(session);
             const actions = (timeline.actions || []).map((a) => `<li><strong>${esc(a.action || a.kind)}</strong><span>${esc(a.actor.kind)} · ${esc(a.result)}${a.code ? ` · ${esc(a.code)}` : ''}</span><time>${esc(a.at)}</time></li>`).join('');
-            const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine ? machineLabel(session.placement.machine, null) : 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p></section>
+            const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine ? machineLabel(session.placement.machine, null) : 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p><p class="fine-print" data-live-billing${billing ? '' : ' hidden'}>${esc(billing)}</p></section>
             <section class="screen-panel">${screenOf(session)}<div class="mode-panel"><span class="eyebrow">WHO HOLDS THE CONTROLS</span><h2 data-control-holder data-tone="${esc(presence?.tone || 'idle')}" data-expires="${esc(presence?.expires_ms || '')}">${esc(presence?.label || 'Controller unavailable')}</h2><p class="fine-print" data-control-detail>${esc(presence?.detail || '')}</p><form method="post" action="/computers/${encodeURIComponent(session.id)}/handoff"><button class="button-primary" ${session.state === 'ended' ? 'disabled' : ''}>Take over</button></form></div></section><section class="timeline"><span class="eyebrow">ACTIVITY</span><h2>Action timeline</h2><ol class="computer-list" data-live-timeline ${actions ? '' : 'hidden'}>${actions}</ol><p data-live-timeline-empty ${actions ? 'hidden' : ''}>No commands recorded yet.</p><p class="fine-print">${esc(snapshot.message || 'Snapshots are not available on this machine.')}</p></section>`;
             send(res, { title: 'Your browser computer', body, viewer, config, path: req.path });
         } catch (e) { send(res, { title: 'Computer unavailable', body: `<section class="page-intro"><h1>Computer unavailable</h1><p>${esc(e.message)}</p><a href="/">Back to your computers</a></section>`, viewer, config, path: req.path }, e.status || 503); }
