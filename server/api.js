@@ -70,6 +70,11 @@ function createApi({ run, sso, machines = null }) {
         if (!STILL_TYPES.has(shot.type)) return res.status(502).type('application/problem+json').json({ type: 'about:blank', title: 'The screen did not answer with a picture', status: 502, code: 'computer.still.not_image' });
         res.set('Cache-Control', 'private, no-store');
         res.set('X-Content-Type-Options', 'nosniff');
+        // Plan item 170: the screen skips a picture whose seq it already shows, and says when the desk is blank.
+        if (shot.frame) {
+            res.set('X-OV-Frame-Seq', String(shot.frame.seq));
+            if (typeof shot.frame.blank === 'boolean') res.set('X-OV-Frame-Blank', String(shot.frame.blank));
+        }
         res.type(shot.type).send(shot.bytes);
     }));
     r.post('/computers/:id/screenshot', wrap(async (req, res) => {
