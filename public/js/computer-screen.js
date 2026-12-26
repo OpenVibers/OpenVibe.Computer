@@ -27,9 +27,17 @@
     // Plan 285: "its machine is offline, Run has not seen it stop" is drawn at load; once Run says ended it is not true.
     var hostOff = document.querySelector('[data-host-off]');
     var lastCheck = 0;
+    // What it costs (plan 281): "Held up to …" while it runs, "Charged … for N min" once Billing settles it.
+    var billingLine = document.querySelector('[data-live-billing]');
+    var billingWords = window.OVBillingWords;
+    // Each ask of Run is numbered and never waits on the browser's cache: an older answer that arrives after a newer one
+    // is dropped, so a slow reply from
+    // before the end never turns "Charged" back into "Held", or a stopped computer back into a starting one.
+    var asked = 0, shown = 0;
 
     function header(s) {
         if (stateWord && s.state) stateWord.textContent = s.state;
+        if (billingLine && billingWords) { var words = billingWords.line(s); billingLine.textContent = words; billingLine.hidden = !words; }
         if (usedWord && s.usage && s.usage.desk_seconds != null) usedWord.textContent = String(s.usage.desk_seconds);
         if (machineWord && s.placement && s.placement.machine) machineWord.textContent = s.placement.machine;
         if (hostOff && s.state === 'ended') hostOff.hidden = true;
@@ -116,10 +124,12 @@
 
     // The session's state: a starting desk shows its screen once it runs; a stopped one says so.
     function check() {
-        return fetch(api, { credentials: 'same-origin', headers: { accept: 'application/json' } })
+        var mine = ++asked;
+        return fetch(api, { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (s) {
-                if (!s || !s.state) return;
+                if (!s || !s.state || mine < shown) return;
+                shown = mine;
                 lastCheck = Date.now();
                 var changed = s.state !== state;
                 if (changed) timeline();
