@@ -26,7 +26,7 @@ The current Run session API supports browser session create/list/read/end and on
 See [deploy/LAUNCH.md](deploy/LAUNCH.md) for the DNS, Cloudflare, OAuth and vhost sequence. The host-level parked-redirect swap is intentionally a post-review action.
 
 <!-- versions:start -->
-- openvibe-contracts: v0.503.0
+- openvibe-contracts: v0.506.0
 - openvibe-sdk: v0.249.0
 - openvibe-shared: v4.526.0
 <!-- versions:end -->
