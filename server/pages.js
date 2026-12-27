@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { controlDisplay } = require('./control-display');
 const { esc } = require('./html');
 const { send } = require('./layout');
+const { pricing } = require('openvibe-shared/showcase');
 const { priceText, kinds, templates, priceLine, cloudNow, pickText, pricingDescription } = require('./product');
 const { attemptsOf, tryLabel, END_WORDS, LIST_QUERY } = require('./workspace');
 const { harnessesOf } = require('./harness-ready');
@@ -20,6 +21,16 @@ const TRIES_JS = `/js/computer-tries.js?v=${crypto.createHash('sha256').update(f
 const DESK_HOST_DOC = 'https://github.com/OpenVibers/OpenVibe.Link/blob/main/docs/computer.md#desk-hosts---desk-host-link-v0200';
 // Where a person installs or signs in a coding agent on their machines (OpenVibe.Codes' Agents page).
 const CODES_AGENTS = 'https://openvibe.codes/agents';
+// Plan 336: this repository's package and CITATION.cff both declare AGPL-3.0-only.
+// The citation contains the declaration (there is no separate LICENSE file); README has Run locally.
+const COMPUTER_SOURCE = 'https://github.com/OpenVibers/OpenVibe.Computer';
+const PRICING_OWN = {
+    licence: require('../package.json').license,
+    source: COMPUTER_SOURCE,
+    licenceHref: `${COMPUTER_SOURCE}/blob/main/CITATION.cff#L11`,
+    selfHost: `${COMPUTER_SOURCE}#run-locally`,
+    hosted: "The hosted rate covers computer time on OpenVibe's machines. Running this web facade yourself needs Run and Network configured separately, and your own hardware and service costs.",
+};
 
 function createPages({ config, run, sso, machines = null, prices = null, noteWaitMs = 1500 }) {
     const r = express.Router();
@@ -284,7 +295,15 @@ function createPages({ config, run, sso, machines = null, prices = null, noteWai
     });
     r.get('/pricing', async (req, res) => {
         const hour = prices ? await prices.hourNano() : null;
-        send(res, { title: 'Pricing', description: pricingDescription(hour, config), body: `<section class="page-intro"><span class="eyebrow">CLEAR BEFORE YOU START</span><h1>Pricing</h1><p>${esc(priceLine(config, hour))}</p></section><div class="price-grid"><article><h2>Your Link machines</h2><p>Free, with no time limit.</p></article><article><h2>OpenVibe's machines</h2><p>${esc(priceText(hour, config))}.</p></article><article><h2>Your price stays</h2><p>The price when you joined is the most you will pay; a lower price reaches everyone.</p></article></div><p class="fine-print">The price comes from OpenVibe's public price list, <a href="https://billing.openvibe.network/prices">billing.openvibe.network/prices</a>. What we make goes back into OpenVibe.</p>`, viewer: viewerOf(req), config, path: '/pricing' });
+        const choices = pricing({ id: 'computer-pricing', title: 'Where your computer runs',
+            tiers: [
+                { name: 'Your Link machines', price: 'Free, with no time limit.' },
+                { name: "OpenVibe's machines", price: `${priceText(hour, config)}.` },
+            ],
+            note: 'Your price stays. The price when you joined is the most you will pay; a lower price reaches everyone.',
+            own: PRICING_OWN,
+        });
+        send(res, { title: 'Pricing', description: pricingDescription(hour, config), body: `<section class="page-intro"><span class="eyebrow">CLEAR BEFORE YOU START</span><h1>Pricing</h1><p>${esc(priceLine(config, hour))}</p></section>${choices}<p class="fine-print">The price comes from OpenVibe's public price list, <a href="https://billing.openvibe.network/prices">billing.openvibe.network/prices</a>. What we make goes back into OpenVibe.</p>`, viewer: viewerOf(req), config, path: '/pricing' });
     });
     r.get('/docs', (_req, res) => send(res, { title: 'Computer API docs', description: 'Computer API docs: start, stop and hand off computer sessions with your OpenVibe token; Run owns budgets, placement and session state.', body: `<section class="page-intro"><span class="eyebrow">BUILD ON COMPUTER</span><h1>API documentation</h1><p>Computer forwards each signed-in person's Network token to Run. Run owns budgets, placement and session state.</p><p class="resource-links"><a href="/openapi.json">OpenAPI 3.1</a> · <a href="/.well-known/agent.json">Agent descriptor</a></p></section><pre>GET  /api/v1/computers\nPOST /api/v1/computers\nGET  /api/v1/computers/{id}\nGET  /api/v1/computers/{id}/attempts\nPOST /api/v1/computers/{id}/stop\nPOST /api/v1/computers/{id}/screenshot\nPOST /api/v1/computers/{id}/act\nPOST /api/v1/computers/{id}/handoff</pre><p>Use a user Network token with the matching Run session capability. Computer does not use a service token on the person's behalf.</p>`, viewer: viewerOf(_req), config, path: '/docs' }));
     r.get('/updates', (_req, res) => send(res, { title: 'Updates', description: 'What shipped on OpenVibe.Computer: browser sessions first; desktop, GPU and always-on sessions follow as placement arrives in Run.', body: '<section class="page-intro"><span class="eyebrow">UPDATES</span><h1>Computer is taking shape</h1><p>The first front door uses Run browser sessions. Desktop, GPU and always-on sessions follow as placement and templates arrive in Run.</p></section>', viewer: viewerOf(_req), config, path: '/updates' }));

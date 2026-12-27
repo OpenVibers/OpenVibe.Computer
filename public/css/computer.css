@@ -96,3 +96,11 @@ html[data-ov-motion="off"] .pick-body,html[data-ov-motion="off"] .pick-body::bef
 .host-off{margin:0;padding:8px 12px;border-left:3px solid var(--warning,var(--accent));border-radius:8px;background:color-mix(in srgb,var(--warning,var(--accent)) 10%,transparent);color:var(--warning-text,var(--ink));font-size:.88rem;line-height:1.45;overflow-wrap:anywhere}
 .computer-list li>.host-off{grid-column:1/-1}
 .page-intro .host-off{max-width:660px;font-size:.95rem;color:var(--warning-text,var(--ink))}
+
+/* Computer has two ways to run the same session, not monthly subscription tiers. Keep the
+   full price sentence readable inside Shared's tier and use its own ownership rows as-is. */
+#computer-pricing{margin-top:0;padding-top:20px}
+#computer-pricing .sc-tier{min-width:0}
+#computer-pricing .sc-price{font-size:clamp(1.08rem,2vw,1.45rem);line-height:1.45;font-weight:700;overflow-wrap:anywhere}
+#computer-pricing .sc-note{color:var(--text-secondary,var(--muted));line-height:1.5}
+#computer-pricing .sc-own-links a:focus-visible{outline:2px solid var(--accent-strong,var(--accent));outline-offset:2px;border-radius:4px}
