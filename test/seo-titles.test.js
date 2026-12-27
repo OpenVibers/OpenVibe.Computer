@@ -128,9 +128,9 @@ const check = async (name, fn) => {
                     for (const [where, text] of Object.entries(meta)) assert.strictEqual(text, c.desc, `${where}: ${text}`);
                     assert.ok(c.desc.length <= 160, `description too long (${c.desc.length})`);
                     assert.ok(html.includes(`<p>Free on your own Link machines, with no time limit. ${c.line}</p>`), `HTML intro: ${c.line}`);
-                    assert.ok(html.includes(`<h2>OpenVibe's machines</h2><p>${c.card}</p>`), `HTML card: ${c.card}`);
+                    assert.ok(html.includes(`<b class="sc-tier-name">OpenVibe's machines</b><p class="sc-price">${c.card}</p>`), `HTML card: ${c.card}`);
                     assert.ok(md.includes(c.line), `Markdown intro: ${c.line}`);
-                    assert.ok(md.includes(`## OpenVibe's machines\n\n${c.card}`), `Markdown card: ${c.card}`);
+                    assert.ok(md.includes(`**OpenVibe's machines**\n\n${c.card}`), `Markdown card: ${c.card}`);
                     for (const [where, text] of [['description', c.desc], ['HTML', html], ['Markdown', md]]) {
                         if (c.charging) assert.ok(!/free today/i.test(text), `${where} must not say free today while charging is on`);
                         else {
