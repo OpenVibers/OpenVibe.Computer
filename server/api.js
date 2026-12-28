@@ -35,10 +35,13 @@ function createApi({ run, sso, machines = null }) {
     r.get('/computers', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.list(t, `?state=${encodeURIComponent(req.query.state || 'all')}&limit=${encodeURIComponent(req.query.limit || '20')}`)); }));
     r.post('/computers', wrap(async (req, res) => {
         const t = token(req, res); if (!t) return;
-        if (req.body?.kind && req.body.kind !== 'browser') return res.status(422).json({ code: 'computer.kind.unsupported', detail: 'Run currently creates browser sessions only.' });
-        const { template, kind, ...runBody } = req.body || {};
+        // A browser (the default) or a whole desktop, as Run takes them (run.session-create-request@1). Run decides where a
+        // desktop may run and refuses what it does not take (a template, an origin list). Nothing here approves a price:
+        // Run's approved_hour_nano is never sent from this API, so a desktop that would cost money does not start from it.
+        const { template, kind = 'browser', ...runBody } = req.body || {};
+        if (!commands.CREATE_KINDS.includes(kind)) return res.status(422).type('application/problem+json').json({ type: 'about:blank', title: 'Unknown kind', status: 422, code: 'computer.kind.unsupported', detail: `kind is ${commands.CREATE_KINDS.join(' or ')}` });
         if (template && !['browser', 'kept-browser', 'throwaway'].includes(template)) return res.status(422).json({ code: 'computer.template.invalid', detail: 'Choose browser, kept-browser or throwaway.' });
-        res.status(201).json(await run.create(t, { kind: 'browser', ...(template ? { template } : {}), ...runBody }));
+        res.status(201).json(await run.create(t, { kind, ...(template ? { template } : {}), ...runBody }));
     }));
     r.get('/computers/:id', wrap(async (req, res) => { const t = token(req, res); if (!t) return; res.json(await run.get(t, req.params.id)); }));
     // Every try at this computer's task (plan 283), oldest first, from the caller's own sessions. No task: no tries.

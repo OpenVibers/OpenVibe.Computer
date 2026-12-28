@@ -37,6 +37,16 @@ const EXAMPLES = [
     { kind: 'input', value: { action: 'key', keys: 'ctrl+a' }, says: 'press a key or chord' },
 ];
 
+// What POST /computers starts, one example each (run.session-create-request@1's kinds). A desktop is driven with screen
+// and input only: Run answers a browser command on it 422 run.session.kind_mismatch.
+const CREATE_KINDS = ['browser', 'desktop'];
+const DESKTOP_KINDS = ['screen', 'input'];
+const STARTS = [
+    { body: { kind: 'browser' }, says: 'a browser computer (the default): screen, input and browser commands' },
+    { body: { kind: 'desktop' }, says: 'a whole desktop, with its own apps, a browser window and a terminal: screen and input commands only, a browser command answers 422 run.session.kind_mismatch. It starts on a machine that lends desktops to you, such as your own computer with Link and desktops switched on. This API approves no price, so a desktop that would cost money (on OpenVibe\'s machines) does not start from it; Run\'s answer says why' },
+];
+const startLines = () => STARTS.map((x) => `${x.body.kind}: ${x.says}. ${JSON.stringify(x.body)}`);
+
 /** Why a command cannot be sent, in one sentence that names what is allowed; null when it can. */
 function invalidReason(kind, value) {
     if (!KINDS.includes(kind)) return `kind must be one of ${KINDS.join(', ')}`;
@@ -114,7 +124,7 @@ const CURL = [
         .map(({ kind, value }) => `curl -s -X POST $API/computers/$ID/act -H "$AUTH" -H "$JSON" -d '${JSON.stringify({ kind, value })}'`),
     'curl -s -X POST $API/computers/$ID/stop -H "$AUTH" -H "$JSON" -d \'{}\'',
 ].join('\n');
-const docsText = () => ['Commands (POST /api/v1/computers/{id}/act):', ...commandLines(), 'Answers:', ...ANSWERS, `Ready: ${READY}`, 'From start to stop:', CURL].join('\n');
+const docsText = () => ['Start (POST /api/v1/computers):', ...startLines(), 'Commands (POST /api/v1/computers/{id}/act):', ...commandLines(), `On a desktop: ${DESKTOP_KINDS.join(' and ')} only.`, 'Answers:', ...ANSWERS, `Ready: ${READY}`, 'From start to stop:', CURL].join('\n');
 
 // /openapi.json: the static description, with Act's value filled from the contract and an example of each command.
 function docValue(kind) {
@@ -131,9 +141,11 @@ function openapi(doc) {
         oneOf: KINDS.map((kind) => ({ properties: { kind: { const: kind }, value: docValue(kind) } })),
         examples: EXAMPLES.map(({ kind, value }) => ({ kind, value })),
     };
+    out.paths['/computers'].post.requestBody.content['application/json'].examples = Object.fromEntries(
+        STARTS.map(({ body, says }) => [body.kind, { summary: says, value: body }]));
     out.paths['/computers/{id}/act'].post.requestBody.content['application/json'].examples = Object.fromEntries(
         EXAMPLES.map(({ kind, value, says }) => [`${kind}-${value.action || 'picture'}`, { summary: says, value: { kind, value } }]));
     return out;
 }
 
-module.exports = { KINDS, EXAMPLES, ANSWERS, READY, CURL, actionsOf, invalidReason, statusOf, answer, refuseInvalid, controlHeldDetail, commandLines, docsText, openapi };
+module.exports = { KINDS, CREATE_KINDS, DESKTOP_KINDS, STARTS, startLines, EXAMPLES, ANSWERS, READY, CURL, actionsOf, invalidReason, statusOf, answer, refuseInvalid, controlHeldDetail, commandLines, docsText, openapi };
