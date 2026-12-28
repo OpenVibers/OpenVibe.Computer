@@ -164,6 +164,27 @@ test('the live still passes a picture through the person\'s token, never kept; a
     assert.deepEqual(seen, [['https://run.example/api/v1/sessions/ses_c/still', 'Bearer tok']]); assert.equal(shot.type, 'image/jpeg'); assert.equal(shot.bytes.length, 2);
 });
 
+test('the still says which picture it is and whether it is blank (plan item 170), only as Run said it', async (t) => {
+    let headers = {};
+    const client = createRunClient({ baseUrl: 'https://run.example', fetchImpl: async () => new Response(new Uint8Array([1, 2]), { headers: { 'content-type': 'image/png', ...headers } }) });
+    const frame = async (h) => { headers = h; return (await client.still('tok', 'ses_f')).frame; };
+    assert.deepEqual(await frame({ 'x-ov-frame-seq': '1', 'x-ov-frame-blank': 'true' }), { seq: 1, blank: true }, 'a white first picture');
+    assert.deepEqual(await frame({ 'x-ov-frame-seq': '2', 'x-ov-frame-blank': 'false' }), { seq: 2, blank: false }, 'real content');
+    assert.deepEqual(await frame({ 'x-ov-frame-seq': '3' }), { seq: 3 }, 'a desk that cannot tell blank');
+    assert.deepEqual(await frame({ 'x-ov-frame-seq': '4', 'x-ov-frame-blank': 'yes' }), { seq: 4 }, 'a malformed blank is dropped');
+    for (const bad of ['', '-1', '1.5', 'x', '1e3', '99999999999999999']) assert.equal(await frame({ 'x-ov-frame-seq': bad, 'x-ov-frame-blank': 'true' }), null, `seq ${JSON.stringify(bad)}: no frame`);
+    assert.equal(await frame({}), null, 'Run before item 170, or the curtain: no frame');
+    let shot = { type: 'image/png', bytes: Buffer.from([1]), frame: { seq: 7, blank: true } };
+    const s = await serve({ run: { still: async () => shot } }); t.after(s.close);
+    const read = async () => { const r = await fetch(`${s.base}/api/v1/computers/ses_f/still`, { headers: { cookie: 'ov_token=person-a' } }); assert.equal(r.status, 200); return [r.headers.get('x-ov-frame-seq'), r.headers.get('x-ov-frame-blank')]; };
+    assert.deepEqual(await read(), ['7', 'true'], 'the route passes both on');
+    shot = { ...shot, frame: { seq: 0, blank: false } }; assert.deepEqual(await read(), ['0', 'false']);
+    shot = { ...shot, frame: { seq: 8 } }; assert.deepEqual(await read(), ['8', null], 'no blank: none passed');
+    shot = { ...shot, frame: null }; assert.deepEqual(await read(), [null, null], 'no frame: no headers');
+    const csp = (await fetch(s.base)).headers.get('content-security-policy') || '';
+    assert.match(csp, /img-src[^;]* blob:(?:[ ;]|$)/, 'the screen draws the fetched picture from a blob: address');
+});
+
 test('an ended computer says so, with no controls', async (t) => {
     const run = { get: async (_t, id) => ({ id, kind: 'browser', state: 'ended', usage: {} }), control: async () => ({ lease: null }), timeline: async () => ({ actions: [] }), snapshot: async () => ({}) };
     const s = await serve({ run }); t.after(s.close);
