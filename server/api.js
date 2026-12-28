@@ -1,6 +1,7 @@
 'use strict';
 const { controlDisplay } = require('./control-display');
 const { attemptsOf, LIST_QUERY } = require('./workspace');
+const commands = require('./commands');
 const express = require('express');
 
 function createApi({ run, sso, machines = null }) {
@@ -14,7 +15,7 @@ function createApi({ run, sso, machines = null }) {
     const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch((e) => {
         if (res.headersSent) return next(e);
         const status = Number(e.status) || 502;
-        res.status(status).type('application/problem+json').json({ type: 'about:blank', title: e.message || 'Run request failed', status, code: e.code || 'computer.run_error' });
+        res.status(status).type('application/problem+json').json({ type: 'about:blank', title: e.message || 'Run request failed', status, code: e.code || 'computer.run_error', ...(e.detail ? { detail: e.detail } : {}) });
     });
     // Machines (plan §AD.15): your own computers through the OpenVibe Link and the shared nodes you may use, and desks
     // leased on them. Computer is their front door; the registry answers as the person (machines-client.js).
@@ -61,6 +62,16 @@ function createApi({ run, sso, machines = null }) {
         const control = await run.control(t, req.params.id);
         res.json({ ...log, controller: controlDisplay(control.lease) });
     }));
+    // A command's answer: 200 only for ack, anything else problem+json (commands.js). A 403 because the controls are
+    // not the caller's says why and what to do (12-28: the first try after 74 idle seconds got a bare 403).
+    const send = async (t, id, cmd, res) => {
+        let out;
+        try { out = await run.command(t, id, cmd); } catch (e) {
+            if (e && e.code === 'run.session.control_held') e.detail = await commands.controlHeldDetail(run, t, id);
+            throw e;
+        }
+        commands.answer(res, out);
+    };
     // The live screen (UI note #653): the desk's newest picture through the person's own token. Only a picture
     // passes, and nothing keeps it.
     const STILL_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -80,13 +91,14 @@ function createApi({ run, sso, machines = null }) {
     r.post('/computers/:id/screenshot', wrap(async (req, res) => {
         const t = token(req, res); if (!t) return;
         const width = Math.min(1920, Math.max(320, Number(req.body?.max_width) || 1280));
-        res.json(await run.command(t, req.params.id, { kind: 'screen', value: { max_width: width } }));
+        await send(t, req.params.id, { kind: 'screen', value: { max_width: width } }, res);
     }));
     r.post('/computers/:id/act', wrap(async (req, res) => {
         const t = token(req, res); if (!t) return;
         const { kind, value, id } = req.body || {};
-        if (!['screen', 'input', 'browser'].includes(kind) || !value || typeof value !== 'object' || Array.isArray(value)) return res.status(400).json({ code: 'computer.action.invalid', detail: 'Send a Run screen, input or browser command.' });
-        res.json(await run.command(t, req.params.id, { kind, value, ...(id ? { id } : {}) }));
+        const invalid = commands.invalidReason(kind, value);
+        if (invalid) return commands.refuseInvalid(res, invalid);
+        await send(t, req.params.id, { kind, value, ...(id ? { id } : {}) }, res);
     }));
     r.post('/computers/:id/handoff', wrap(async (req, res) => {
         const t = token(req, res); if (!t) return;

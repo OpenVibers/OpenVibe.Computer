@@ -8,6 +8,7 @@ const { pricing } = require('openvibe-shared/showcase');
 const { priceText, kinds, templates, priceLine, cloudNow, pickText, pricingDescription } = require('./product');
 const { attemptsOf, tryLabel, END_WORDS, LIST_QUERY } = require('./workspace');
 const { harnessesOf } = require('./harness-ready');
+const commands = require('./commands');
 const { hostedOf, hostedOpen } = require('./hosted-ready');
 const { hostOffline, machineOf, nodeOf } = require('./host-offline');
 
@@ -35,6 +36,11 @@ const PRICING_OWN = {
     selfHost: `${COMPUTER_SOURCE}#run-locally`,
     hosted: "The hosted rate covers computer time on OpenVibe's machines. Running this web facade yourself needs Run and Network configured separately, and your own hardware and service costs.",
 };
+
+// Every command with an example, what each answer means, when a computer is ready, and a whole session (commands.js).
+const DOCS_COMMANDS = `<h2 id="commands">Commands</h2><p>POST /api/v1/computers/{id}/act with one of these. Leave out desk: it is always this computer's.</p><pre>${esc(commands.commandLines().join('\n'))}</pre>`
+    + `<h2 id="answers">Answers</h2><ul>${commands.ANSWERS.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>`
+    + `<h2 id="ready">When it is ready</h2><p>${esc(commands.READY)}</p><h2 id="start-to-stop">From start to stop</h2><pre>${esc(commands.CURL)}</pre>`;
 
 function createPages({ config, run, sso, machines = null, prices = null, noteWaitMs = 1500 }) {
     const r = express.Router();
@@ -310,7 +316,7 @@ function createPages({ config, run, sso, machines = null, prices = null, noteWai
         });
         send(res, { title: 'Pricing', description: pricingDescription(hour, config), body: `<section class="page-intro"><span class="eyebrow">CLEAR BEFORE YOU START</span><h1>Pricing</h1><p>${esc(priceLine(config, hour))}</p></section>${choices}<p class="fine-print">The price comes from OpenVibe's public price list, <a href="https://billing.openvibe.network/prices">billing.openvibe.network/prices</a>. What we make goes back into OpenVibe.</p>`, viewer: viewerOf(req), config, path: '/pricing' });
     });
-    r.get('/docs', (_req, res) => send(res, { title: 'Computer API docs', description: 'Computer API docs: start, stop and hand off computer sessions with your OpenVibe token; Run owns budgets, placement and session state.', body: `<section class="page-intro"><span class="eyebrow">BUILD ON COMPUTER</span><h1>API documentation</h1><p>Computer forwards each signed-in person's Network token to Run. Run owns budgets, placement and session state.</p><p class="resource-links"><a href="/openapi.json">OpenAPI 3.1</a> · <a href="/.well-known/agent.json">Agent descriptor</a></p></section><pre>GET  /api/v1/computers\nPOST /api/v1/computers\nGET  /api/v1/computers/{id}\nGET  /api/v1/computers/{id}/attempts\nPOST /api/v1/computers/{id}/stop\nPOST /api/v1/computers/{id}/screenshot\nPOST /api/v1/computers/{id}/act\nPOST /api/v1/computers/{id}/handoff</pre><p>Use a user Network token with the matching Run session capability. Computer does not use a service token on the person's behalf.</p>`, viewer: viewerOf(_req), config, path: '/docs' }));
+    r.get('/docs', (_req, res) => send(res, { title: 'Computer API docs', description: 'Computer API docs: start, stop and hand off computer sessions with your OpenVibe token; Run owns budgets, placement and session state.', body: `<section class="page-intro"><span class="eyebrow">BUILD ON COMPUTER</span><h1>API documentation</h1><p>Computer forwards each signed-in person's Network token to Run. Run owns budgets, placement and session state.</p><p class="resource-links"><a href="/openapi.json">OpenAPI 3.1</a> · <a href="/.well-known/agent.json">Agent descriptor</a></p></section><pre>GET  /api/v1/computers\nPOST /api/v1/computers\nGET  /api/v1/computers/{id}\nGET  /api/v1/computers/{id}/attempts\nPOST /api/v1/computers/{id}/stop\nPOST /api/v1/computers/{id}/screenshot\nPOST /api/v1/computers/{id}/act\nPOST /api/v1/computers/{id}/handoff</pre><p>Use a user Network token with the matching Run session capability. Computer does not use a service token on the person's behalf.</p>${DOCS_COMMANDS}`, viewer: viewerOf(_req), config, path: '/docs' }));
     r.get('/updates', (_req, res) => send(res, { title: 'Updates', description: 'What shipped on OpenVibe.Computer: browser sessions first; desktop, GPU and always-on sessions follow as placement arrives in Run.', body: '<section class="page-intro"><span class="eyebrow">UPDATES</span><h1>Computer is taking shape</h1><p>The first front door uses Run browser sessions. Desktop, GPU and always-on sessions follow as placement and templates arrive in Run.</p></section>', viewer: viewerOf(_req), config, path: '/updates' }));
     return r;
 }

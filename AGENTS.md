@@ -48,6 +48,9 @@ expose as **pending**, and that must stay honest.
 - **Run client:** [server/run-client.js](server/run-client.js) — `RunError`, `list/get/create/stop/
   command/control/take/timeline/snapshot`; creates browser sessions only.
 - **API:** [server/api.js](server/api.js) — token extraction, RFC 9457 problem+json errors, the routes.
+- **Commands:** [server/commands.js](server/commands.js) — `/act` and `/screenshot`: checks a command against the pinned
+  `bot.command@1` (the reason names the allowed values), answers 200 only for ack (else problem+json 422/409/502/503/504),
+  and the examples `/docs`, `/llms.txt`, `/llms-full.txt` and the served `/openapi.json` show.
 - **Pages:** [server/pages.js](server/pages.js), [server/layout.js](server/layout.js),
   [server/html.js](server/html.js), [server/product.js](server/product.js).
 - **Deploy:** [deploy/systemd/openvibe-computer.service](deploy/systemd/openvibe-computer.service),
