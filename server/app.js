@@ -10,6 +10,7 @@ const commands = require('./commands');
 const { createPages } = require('./pages');
 const layout = require('./layout');
 const seo = require('openvibe-shared/seo');
+const { llmsText } = require('./llms');
 const agent = require('openvibe-shared/agent-layer');
 const { descriptor, legacy } = require('./agent-descriptor');
 const agentCard = { ...legacy, ...agent.agentManifest(descriptor) };
@@ -63,7 +64,7 @@ function createApp(opts = {}) {
     app.get('/robots.txt', (_req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(seo.robotsTxt({ sitemaps: ['https://openvibe.computer/sitemap.xml'], disallow: ['/api/'] })));
     app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://openvibe.computer/</loc></url><url><loc>https://openvibe.computer/templates</loc></url><url><loc>https://openvibe.computer/pricing</loc></url><url><loc>https://openvibe.computer/docs</loc></url><url><loc>https://openvibe.computer/updates</loc></url></urlset>'));
     { const legal = require('openvibe-shared/legal'); app.get(legal.PATHS, legal.handler({ id: 'computer', service: 'computer', host: 'openvibe.computer', name: 'OpenVibe.Computer', profile: 'hosting' })); }
-    app.get('/llms.txt', (_req, res) => res.type('text/plain').send('# OpenVibe.Computer\n\n' + SUMMARY + '\n\n- [Templates](/templates)\n- [Pricing](/pricing)\n- [API docs](/docs)\n- [OpenAPI](/openapi.json)\n- [Agent descriptor](/.well-known/agent.json)\n- [Full text for language models](/llms-full.txt)\n\n## Computer commands\n\n' + commands.docsText() + '\n'));
+    app.get('/llms.txt', (_req, res) => res.type('text/plain').send(llmsText({ name: SITE_NAME, summary: SUMMARY, commandDocs: commands.docsText() })));
     // The same public pages with their text, for a model that wants the site in one read (llms-full.txt, llmstxt.org).
     app.get('/llms-full.txt', (_req, res) => res.type('text/plain').send(seo.llmsFull({
         site: SITE_NAME, summary: SUMMARY, base: 'https://openvibe.computer',
