@@ -242,13 +242,25 @@
         scroll(e.deltaY > 0 ? 3 : -3, at);
     }, { passive: false });
 
-    root.querySelector('[data-live-open]').addEventListener('submit', function (e) {
+    // A browser opens an address; a whole desktop has no address bar (Run refuses it a browser command) and takes keys
+    // and chords instead, such as ctrl+alt+t.
+    var openBar = root.querySelector('[data-live-open]');
+    if (openBar) openBar.addEventListener('submit', function (e) {
         e.preventDefault();
         var field = e.target.elements.url;
         var url = field.value.trim();
         if (!url) return;
         if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
         send({ kind: 'browser', value: { action: 'open', url: url } }, 'Opened ' + url);
+    });
+    var chordBar = root.querySelector('[data-live-chord]');
+    if (chordBar) chordBar.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var field = e.target.elements.keys;
+        var keys = field.value.replace(/\s+/g, '');
+        if (!keys) return;
+        send({ kind: 'input', value: { action: 'key', keys: keys } }, 'Pressed ' + keys + '.');
+        field.value = '';
     });
     root.querySelector('[data-live-type]').addEventListener('submit', function (e) {
         e.preventDefault();

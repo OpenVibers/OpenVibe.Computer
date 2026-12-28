@@ -38,7 +38,8 @@ const PRICING_OWN = {
 };
 
 // Every command with an example, what each answer means, when a computer is ready, and a whole session (commands.js).
-const DOCS_COMMANDS = `<h2 id="commands">Commands</h2><p>POST /api/v1/computers/{id}/act with one of these. Leave out desk: it is always this computer's.</p><pre>${esc(commands.commandLines().join('\n'))}</pre>`
+const DOCS_COMMANDS = `<h2 id="start">Start</h2><p>POST /api/v1/computers with one of these.</p><pre>${esc(commands.startLines().join('\n'))}</pre>`
+    + `<h2 id="commands">Commands</h2><p>POST /api/v1/computers/{id}/act with one of these. Leave out desk: it is always this computer's.</p><pre>${esc(commands.commandLines().join('\n'))}</pre><p>On a desktop, ${esc(commands.DESKTOP_KINDS.join(' and '))} only.</p>`
     + `<h2 id="answers">Answers</h2><ul>${commands.ANSWERS.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>`
     + `<h2 id="ready">When it is ready</h2><p>${esc(commands.READY)}</p><h2 id="start-to-stop">From start to stop</h2><pre>${esc(commands.CURL)}</pre>`;
 
@@ -139,6 +140,8 @@ function createPages({ config, run, sso, machines = null, prices = null, noteWai
         if (namedOf(m)) return shownName(m, mine);
         return raw.startsWith('dev_') ? `Link machine …${raw.slice(-4).toUpperCase()}` : raw;
     };
+    // A whole desktop (Run's kind desktop) is named as one; any other kind Run sends is shown as it is.
+    const kindName = (kind) => (kind === 'browser' ? 'Browser computer' : kind === 'desktop' ? 'Desktop computer' : String(kind || 'Computer'));
     const whenText = (v) => {
         if (!v) return '';
         const d = new Date(v);
@@ -172,7 +175,7 @@ function createPages({ config, run, sso, machines = null, prices = null, noteWai
         };
         const computerRows = sessions.map((s) => {
             const ended = s.state === 'ended';
-            const name = `<strong>${esc(s.kind === 'browser' ? 'Browser computer' : s.kind)}</strong>`;
+            const name = `<strong>${esc(kindName(s.kind))}</strong>`;
             // Plan 285: Run still says running when its machine has gone offline, and counts its time; say so beside Stop.
             const off = hostOffline(s, machineOf(s, mine) || nodeOf(s, nodes), { charging: charging() });
             return `<li>${ended ? name : `<a href="/computers/${encodeURIComponent(s.id)}">${name}</a>`}<span class="status is-${esc(s.state)}">${esc(s.state)}</span><span class="muted">${esc(rowDetail(s))}</span>${ended ? '' : `<a href="/computers/${encodeURIComponent(s.id)}">Open</a><form method="post" action="/computers/${encodeURIComponent(s.id)}/stop"><button class="button-quiet">Stop</button></form>`}${off ? `<p class="host-off" data-cost="${off.cost}">${esc(off.note)}</p>` : ''}</li>`;
@@ -245,11 +248,17 @@ function createPages({ config, run, sso, machines = null, prices = null, noteWai
     const screenOf = (session) => {
         if (session.state === 'ended') return '<div class="live"><div class="live-frame"><div class="live-wait"><span class="screen-led"></span><p>This computer has stopped. <a href="/#start">Start another</a></p></div></div></div>';
         const running = session.state === 'running';
+        // A desktop takes screen and input only (Run: 422 run.session.kind_mismatch for a browser command): no address bar
+        // and no browser Back; a box for keys and chords in their place.
+        const desktop = session.kind === 'desktop';
+        const where = desktop ? 'desktop' : 'page';
         return `<div class="live" data-live data-id="${esc(session.id)}" data-state="${esc(session.state)}">`
             + `<div class="live-frame" data-live-frame><img class="live-img" data-live-img alt="This computer's screen" hidden><div class="live-wait" data-live-wait><span class="screen-led"></span><p data-live-say>${running ? 'Connecting to the screen…' : session.state === 'placing' ? 'Finding a machine with room…' : 'Starting the desk. The screen shows here when it is ready.'}</p></div></div>`
-            + '<form class="live-bar" data-live-open><label class="sr-only" for="live-url">Go to an address</label><input id="live-url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Go to an address" required><button class="button-primary">Go</button></form>'
-            + '<form class="live-bar" data-live-type><label class="sr-only" for="live-text">Type into the page</label><input id="live-text" name="text" type="text" autocomplete="off" placeholder="Type into the page" maxlength="2000" required><button class="button-secondary">Type</button></form>'
-            + '<div class="live-keys"><button type="button" class="button-quiet" data-back><i data-ov-icon="arrow-left" aria-hidden="true"></i> Back</button><button type="button" class="button-quiet" data-key="Return">Enter</button><button type="button" class="button-quiet" data-key="Tab">Tab</button><button type="button" class="button-quiet" data-key="Escape">Esc</button><button type="button" class="button-quiet" data-scroll="-5" aria-label="Scroll up"><i data-ov-icon="arrow-up" aria-hidden="true"></i></button><button type="button" class="button-quiet" data-scroll="5" aria-label="Scroll down"><i data-ov-icon="arrow-down" aria-hidden="true"></i></button></div>'
+            + (desktop
+                ? '<form class="live-bar" data-live-chord><label class="sr-only" for="live-chord">Press keys</label><input id="live-chord" name="keys" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Press keys, like ctrl+alt+t" maxlength="64" required><button class="button-primary">Press</button></form>'
+                : '<form class="live-bar" data-live-open><label class="sr-only" for="live-url">Go to an address</label><input id="live-url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Go to an address" required><button class="button-primary">Go</button></form>')
+            + `<form class="live-bar" data-live-type><label class="sr-only" for="live-text">Type into the ${where}</label><input id="live-text" name="text" type="text" autocomplete="off" placeholder="Type into the ${where}" maxlength="2000" required><button class="button-secondary">Type</button></form>`
+            + `<div class="live-keys">${desktop ? '' : '<button type="button" class="button-quiet" data-back><i data-ov-icon="arrow-left" aria-hidden="true"></i> Back</button>'}<button type="button" class="button-quiet" data-key="Return">Enter</button><button type="button" class="button-quiet" data-key="Tab">Tab</button><button type="button" class="button-quiet" data-key="Escape">Esc</button><button type="button" class="button-quiet" data-scroll="-5" aria-label="Scroll up"><i data-ov-icon="arrow-up" aria-hidden="true"></i></button><button type="button" class="button-quiet" data-scroll="5" aria-label="Scroll down"><i data-ov-icon="arrow-down" aria-hidden="true"></i></button></div>`
             + '<p class="fine-print" data-live-note role="status">Tap the picture to click there.</p>'
             + `<script src="${BILLING_JS}" defer></script><script src="${SCREEN_JS}" defer></script></div>`;
     };
@@ -285,9 +294,9 @@ function createPages({ config, run, sso, machines = null, prices = null, noteWai
             const presence = controlDisplay(control.lease);
             const billing = billingWords.line(session);
             const actions = (timeline.actions || []).map((a) => `<li><strong>${esc(a.action || a.kind)}</strong><span>${esc(a.actor.kind)} · ${esc(a.result)}${a.code ? ` · ${esc(a.code)}` : ''}</span><time>${esc(a.at)}</time></li>`).join('');
-            const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>Browser computer</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine ? machineLabel(session.placement.machine, null) : 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p><p class="fine-print" data-live-billing${billing ? '' : ' hidden'}>${esc(billing)}</p>${off ? `<p class="host-off" data-host-off data-cost="${off.cost}" role="status">${esc(off.note)}</p>` : ''}</section>
+            const body = `<section class="page-intro"><a href="/"><i data-ov-icon="arrow-left" aria-hidden="true"></i> Your computers</a><div class="title-row"><div><span class="eyebrow"><span data-live-state>${esc(session.state)}</span> · ${esc(session.id)}</span><h1>${esc(kindName(session.kind))}</h1></div><form method="post" action="/computers/${encodeURIComponent(session.id)}/stop"><button class="button-danger" ${session.state === 'ended' ? 'disabled' : ''}>Stop computer</button></form></div><p>Placed by OpenVibe Run. <span data-live-machine>${esc(session.placement?.machine ? machineLabel(session.placement.machine, null) : 'Run is choosing a machine')}</span> · <span data-live-used>${esc(session.usage?.desk_seconds || 0)}</span> seconds used.</p><p class="fine-print" data-live-billing${billing ? '' : ' hidden'}>${esc(billing)}</p>${off ? `<p class="host-off" data-host-off data-cost="${off.cost}" role="status">${esc(off.note)}</p>` : ''}</section>
             <section class="screen-panel">${screenOf(session)}<div class="mode-panel"><span class="eyebrow">WHO HOLDS THE CONTROLS</span><h2 data-control-holder data-tone="${esc(presence?.tone || 'idle')}" data-expires="${esc(presence?.expires_ms || '')}">${esc(presence?.label || 'Controller unavailable')}</h2><p class="fine-print" data-control-detail>${esc(presence?.detail || '')}</p><form method="post" action="/computers/${encodeURIComponent(session.id)}/handoff"><button class="button-primary" ${session.state === 'ended' ? 'disabled' : ''}>Take over</button></form></div></section><section class="timeline"><span class="eyebrow">ACTIVITY</span><h2>Action timeline</h2><ol class="computer-list" data-live-timeline ${actions ? '' : 'hidden'}>${actions}</ol><p data-live-timeline-empty ${actions ? 'hidden' : ''}>No commands recorded yet.</p><p class="fine-print">${esc(snapshot.message || 'Snapshots are not available on this machine.')}</p></section>${task ? triesOf(session.id, task) : ''}`;
-            send(res, { title: 'Your browser computer', body, viewer, config, path: req.path });
+            send(res, { title: `Your ${kindName(session.kind).toLowerCase()}`, body, viewer, config, path: req.path });
         } catch (e) { send(res, { title: 'Computer unavailable', body: `<section class="page-intro"><h1>Computer unavailable</h1><p>${esc(e.message)}</p><a href="/">Back to your computers</a></section>`, viewer, config, path: req.path }, e.status || 503); }
     });
     r.post('/computers/:id/stop', async (req, res) => { try { await run.stop(tokenOf(req), req.params.id); res.redirect(303, '/'); } catch (e) { send(res, { title: 'Could not stop computer', body: `<h1>Could not stop computer</h1><p>${esc(e.message)}</p><a href="/">Back</a>`, viewer: viewerOf(req), config }, e.status || 503); } });

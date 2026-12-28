@@ -46,7 +46,8 @@ expose as **pending**, and that must stay honest.
 - **Config:** [server/config.js](server/config.js) — env load (`PORT`, `BASE_URL`, `OV_RUN_URL`,
   `OV_OAUTH_CLIENT_ID/SECRET`, `OV_NETWORK_*`, secure cookies).
 - **Run client:** [server/run-client.js](server/run-client.js) — `RunError`, `list/get/create/stop/
-  command/control/take/timeline/snapshot`; creates browser sessions only.
+  command/control/take/timeline/snapshot`; the API creates a browser (default) or a whole desktop, and never
+  sends Run's `approved_hour_nano`.
 - **API:** [server/api.js](server/api.js) — token extraction, RFC 9457 problem+json errors, the routes.
 - **Commands:** [server/commands.js](server/commands.js) — `/act` and `/screenshot`: checks a command against the pinned
   `bot.command@1` (the reason names the allowed values), answers 200 only for ack (else problem+json 422/409/502/503/504),
@@ -120,8 +121,10 @@ pages/llms/sitemap, the brand rules and the CSP. `ov test` runs the same suite.
   sends the domain to a service that may not be live.
 - **CSP is enforced.** A new script/font/frame origin must be added to the helmet directives or it
   will be blocked; do not add `unsafe-eval`.
-- **Run support is partial.** Desktop/GPU/always-on, live streams, B3 control modes, control handoff
-  timelines, snapshots and non-browser kinds are not available yet; the UI says so.
+- **Run support is partial.** GPU/always-on, live streams, B3 control modes, control handoff
+  timelines and snapshots are not available yet; the UI says so. A whole desktop starts through the API and has its
+  own page (screen and input only); the start card does not offer it until Run says, for the person, where one can
+  run and what it costs there.
 - **No build step:** a change to `public/` or the view strings is live on the next deploy/restart.
 
 ## Documentation
