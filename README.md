@@ -28,5 +28,5 @@ See [deploy/LAUNCH.md](deploy/LAUNCH.md) for the DNS, Cloudflare, OAuth and vhos
 <!-- versions:start -->
 - openvibe-contracts: v0.526.0
 - openvibe-sdk: v0.274.0
-- openvibe-shared: v4.601.0
+- openvibe-shared: v4.603.0
 <!-- versions:end -->
